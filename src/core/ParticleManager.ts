@@ -324,24 +324,8 @@ export class ParticleManager {
     const relativeVelocity = p1.velocity.subtract(p2.velocity);
     const collisionSpeed = relativeVelocity.magnitude();
     
-    // Create new conglomerate with collision speed for penetration calculation
-    const conglomerate = new Conglomerate([p1, p2], true, collisionSpeed);
-    
-    // Calculate initial angular momentum from the collision
-    // L = r × p, where r is position relative to center of mass and p is momentum
-    const r1 = p1.position.subtract(conglomerate.centerOfMass);
-    const r2 = p2.position.subtract(conglomerate.centerOfMass);
-    const L1 = r1.cross(p1.momentum());
-    const L2 = r2.cross(p2.momentum());
-    const totalAngularMomentum = L1.add(L2);
-    
-    // Set angular velocity based on moment of inertia
-    const I = conglomerate.calculateMomentOfInertiaTensor();
-    const scalarI = (I[0][0] + I[1][1] + I[2][2]) / 3;
-    
-    if (scalarI > 1e-10) {
-      conglomerate.angularVelocity = totalAngularMomentum.divide(scalarI);
-    }
+    // Linear and angular momentum are conserved by Conglomerate.mergeBodies
+    const conglomerate = Conglomerate.mergeBodies([p1, p2], collisionSpeed);
     
     this.conglomerates.push(conglomerate);
     
@@ -372,28 +356,7 @@ export class ParticleManager {
     const relativeVelocity = c1.velocity.subtract(c2.velocity);
     const collisionSpeed = relativeVelocity.magnitude();
     
-    // Combine all particles from both conglomerates
-    const allParticles = [...c1.particles, ...c2.particles];
-    
-    // Create new conglomerate WITH position adjustment for visual appeal
-    // This ensures particles always touch, even if it adds some energy
-    // Pass collision speed for energy-based penetration
-    const merged = new Conglomerate(allParticles, true, collisionSpeed);
-    
-    // Calculate combined angular momentum to preserve it
-    const L1 = c1.calculateAngularMomentum();
-    const L2 = c2.calculateAngularMomentum();
-    const totalAngularMomentum = L1.add(L2);
-    
-    // Set angular velocity based on new moment of inertia tensor
-    // Simplified approach: use scalar approximation
-    const I = merged.calculateMomentOfInertiaTensor();
-    const scalarI = (I[0][0] + I[1][1] + I[2][2]) / 3;
-    
-    if (scalarI > 0) {
-      // Approximate: ω ≈ L / I_avg
-      merged.angularVelocity = totalAngularMomentum.divide(scalarI);
-    }
+    const merged = Conglomerate.mergeBodies([c1, c2], collisionSpeed);
     
     this.conglomerates.push(merged);
     
@@ -420,30 +383,7 @@ export class ParticleManager {
     const relativeVelocity = particle.velocity.subtract(conglomerate.velocity);
     const collisionSpeed = relativeVelocity.magnitude();
     
-    // Create new conglomerate with all particles
-    // Adjust positions to ensure particles touch visually (prioritize visual appeal)
-    // Pass collision speed for energy-based penetration
-    const allParticles = [...conglomerate.particles, particle];
-    const merged = new Conglomerate(allParticles, true, collisionSpeed);
-    
-    // Calculate total angular momentum:
-    // 1. Angular momentum from the conglomerate
-    const conglomerateAngularMomentum = conglomerate.calculateAngularMomentum();
-    
-    // 2. Angular momentum from the particle relative to new center of mass
-    const r = particle.position.subtract(merged.centerOfMass);
-    const particleAngularMomentum = r.cross(particle.momentum());
-    
-    // 3. Total angular momentum
-    const totalAngularMomentum = conglomerateAngularMomentum.add(particleAngularMomentum);
-    
-    // Set angular velocity based on new moment of inertia
-    const newInertiaTensor = merged.calculateMomentOfInertiaTensor();
-    const scalarI = (newInertiaTensor[0][0] + newInertiaTensor[1][1] + newInertiaTensor[2][2]) / 3;
-    
-    if (scalarI > 1e-10) {
-      merged.angularVelocity = totalAngularMomentum.divide(scalarI);
-    }
+    const merged = Conglomerate.mergeBodies([conglomerate, particle], collisionSpeed);
     
     this.conglomerates.push(merged);
     return merged;

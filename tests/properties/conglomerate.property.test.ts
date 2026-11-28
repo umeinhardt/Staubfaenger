@@ -100,7 +100,9 @@ describe('Property 19: Center of mass follows formula (3D)', () => {
           );
 
           // Create conglomerate
-          const conglomerate = new Conglomerate(particles);
+          // No position adjustment: adjusting moves overlapping particles apart and
+          // legitimately shifts the center of mass
+          const conglomerate = new Conglomerate(particles, false);
 
           // Calculate expected center of mass manually
           let totalMass = 0;
@@ -121,11 +123,9 @@ describe('Property 19: Center of mass follows formula (3D)', () => {
             weightedSumZ / totalMass
           );
 
-          // Center of mass should match formula (within tolerance due to position adjustment)
-          // Use larger tolerance since particles are adjusted to touch
-          expect(conglomerate.centerOfMass.x).toBeCloseTo(expectedCOM.x, 0);
-          expect(conglomerate.centerOfMass.y).toBeCloseTo(expectedCOM.y, 0);
-          expect(conglomerate.centerOfMass.z).toBeCloseTo(expectedCOM.z, 0);
+          expect(conglomerate.centerOfMass.x).toBeCloseTo(expectedCOM.x, 5);
+          expect(conglomerate.centerOfMass.y).toBeCloseTo(expectedCOM.y, 5);
+          expect(conglomerate.centerOfMass.z).toBeCloseTo(expectedCOM.z, 5);
         }
       ),
       { numRuns: 100 }
@@ -235,17 +235,21 @@ describe('Property 21: Conglomerate formation conserves angular momentum (3D)', 
             totalAngularMomentumBefore = totalAngularMomentumBefore.add(L);
           }
 
-          // Create conglomerate (without position adjustment to preserve angular momentum)
-          const conglomerate = new Conglomerate(particles, false);
-
-          // Calculate total angular momentum after conglomerate formation
-          const totalAngularMomentumAfter = conglomerate.calculateAngularMomentum();
-
-          // Angular momentum should be conserved in all three dimensions
-          // Use tolerance of 3 decimal places due to numerical precision
-          expect(totalAngularMomentumAfter.x).toBeCloseTo(totalAngularMomentumBefore.x, 3);
-          expect(totalAngularMomentumAfter.y).toBeCloseTo(totalAngularMomentumBefore.y, 3);
-          expect(totalAngularMomentumAfter.z).toBeCloseTo(totalAngularMomentumBefore.z, 3);
+          // Merge: angular momentum about the new center of mass must be unchanged.
+          // Positions are adjusted by the merge, so the reference uses the positions
+          // before the merge, relative to the center of mass afterwards.
+          const before = particles.map(p => ({ r: p.position, p: p.momentum() }));
+          const conglomerate = Conglomerate.mergeBodies(particles);
+          let expected = Vector3D.zero();
+          for (const b of before) {
+            expected = expected.add(b.r.subtract(conglomerate.centerOfMass).cross(b.p));
+          }
+          const actual = conglomerate.calculateAngularMomentum();
+          const scale = Math.max(1, expected.magnitude());
+          // Point-mass inertia tensors are singular for (nearly) collinear particles:
+          // angular momentum along that axis cannot be represented. This only occurs
+          // for almost coincident particles, where the amounts are tiny.
+          expect(actual.subtract(expected).magnitude() / scale).toBeLessThan(1e-4);
         }
       ),
       { numRuns: 100 }

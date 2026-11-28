@@ -359,35 +359,118 @@ export class Conglomerate {
    * @returns New conglomerate containing all particles
    */
   merge(other: Conglomerate, collisionSpeed?: number): Conglomerate {
-    // Combine all particles from both conglomerates
-    const allParticles = [...this.particles, ...other.particles];
-    
-    // If no collision speed provided, calculate it
     if (collisionSpeed === undefined) {
-      const relativeVelocity = this.velocity.subtract(other.velocity);
-      collisionSpeed = relativeVelocity.magnitude();
+      collisionSpeed = this.velocity.subtract(other.velocity).magnitude();
     }
-    
-    // Create new conglomerate WITH position adjustment for visual appeal
-    // This ensures particles always touch, even if it adds some energy
-    const merged = new Conglomerate(allParticles, true, collisionSpeed);
-    
-    // Calculate combined angular momentum to preserve it
-    const L1 = this.calculateAngularMomentum();
-    const L2 = other.calculateAngularMomentum();
-    const totalAngularMomentum = L1.add(L2);
-    
-    // Set angular velocity based on new moment of inertia tensor
-    // Simplified approach: use scalar approximation
-    const I = merged.calculateMomentOfInertiaTensor();
-    const scalarI = (I[0][0] + I[1][1] + I[2][2]) / 3;
-    
-    if (scalarI > 0) {
-      // Approximate: ω ≈ L / I_avg
-      merged.angularVelocity = totalAngularMomentum.divide(scalarI);
-    }
+    return Conglomerate.mergeBodies([this, other], collisionSpeed);
+  }
 
+  /**
+   * Merge particles and/or conglomerates into one new conglomerate, conserving
+   * linear and angular momentum.
+   *
+   * The conglomerate constructor moves the shared Particle objects so that they
+   * touch. Everything that depends on the old geometry (spin, centre of mass,
+   * velocity) is therefore captured BEFORE the constructor runs. A conglomerate's
+   * velocity is taken from the conglomerate itself, because the velocities of the
+   * particles inside it are not kept in sync.
+   *
+   * @param bodies - Particles and conglomerates to merge
+   * @param collisionSpeed - Relative speed at collision (for energy-based penetration)
+   */
+  static mergeBodies(bodies: Array<Particle | Conglomerate>, collisionSpeed?: number): Conglomerate {
+    const snapshots = bodies.map(body => {
+      if (body instanceof Conglomerate) {
+        return {
+          mass: body.totalMass,
+          position: body.centerOfMass,
+          velocity: body.velocity,
+          spin: body.calculateAngularMomentum()
+        };
+      }
+      return { mass: body.mass, position: body.position, velocity: body.velocity, spin: Vector3D.zero() };
+    });
+
+    const particles = bodies.flatMap(body => (body instanceof Conglomerate ? body.particles : [body]));
+    const merged = new Conglomerate(particles, true, collisionSpeed);
+
+    let momentum = Vector3D.zero();
+    let angularMomentum = Vector3D.zero();
+    for (const snap of snapshots) {
+      const p = snap.velocity.multiply(snap.mass);
+      momentum = momentum.add(p);
+      // spin about own centre of mass + orbital part about the new centre of mass
+      angularMomentum = angularMomentum
+        .add(snap.spin)
+        .add(snap.position.subtract(merged.centerOfMass).cross(p));
+    }
+    merged.velocity = momentum.divide(merged.totalMass);
+    merged.setAngularMomentum(angularMomentum);
     return merged;
+  }
+
+  /**
+   * Solve I * ω = L for ω with the full inertia tensor.
+   *
+   * Uses the pseudo-inverse of the symmetric tensor (Jacobi eigen decomposition).
+   * Point masses on a line have zero inertia about that line, so the tensor can be
+   * singular. Angular momentum along such an axis cannot be represented and is
+   * dropped. Orbital angular momentum of the merged bodies is perpendicular to
+   * that axis, so nothing is lost in the usual case.
+   */
+  solveAngularVelocity(angularMomentum: Vector3D): Vector3D {
+    const I = this.calculateMomentOfInertiaTensor();
+    const A = [
+      [I[0][0], I[0][1], I[0][2]],
+      [I[0][1], I[1][1], I[1][2]],
+      [I[0][2], I[1][2], I[2][2]]
+    ];
+    // V accumulates the eigenvectors as columns
+    const V = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    for (let sweep = 0; sweep < 50; sweep++) {
+      const off = Math.abs(A[0][1]) + Math.abs(A[0][2]) + Math.abs(A[1][2]);
+      if (off < 1e-300) break;
+      for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) {
+        if (Math.abs(A[p][q]) < 1e-300) continue;
+        const theta = (A[q][q] - A[p][p]) / (2 * A[p][q]);
+        const t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
+        const c = 1 / Math.sqrt(t * t + 1);
+        const sn = t * c;
+        for (let k = 0; k < 3; k++) {
+          const akp = A[k][p], akq = A[k][q];
+          A[k][p] = c * akp - sn * akq;
+          A[k][q] = sn * akp + c * akq;
+        }
+        for (let k = 0; k < 3; k++) {
+          const apk = A[p][k], aqk = A[q][k];
+          A[p][k] = c * apk - sn * aqk;
+          A[q][k] = sn * apk + c * aqk;
+        }
+        for (let k = 0; k < 3; k++) {
+          const vkp = V[k][p], vkq = V[k][q];
+          V[k][p] = c * vkp - sn * vkq;
+          V[k][q] = sn * vkp + c * vkq;
+        }
+      }
+    }
+    const eigenvalues = [A[0][0], A[1][1], A[2][2]];
+    const largest = Math.max(...eigenvalues);
+    if (largest < 1e-12) {
+      return Vector3D.zero();
+    }
+    const L = [angularMomentum.x, angularMomentum.y, angularMomentum.z];
+    const omega = [0, 0, 0];
+    for (let k = 0; k < 3; k++) {
+      if (eigenvalues[k] <= largest * 1e-9) continue; // null axis
+      const projection = (V[0][k] * L[0] + V[1][k] * L[1] + V[2][k] * L[2]) / eigenvalues[k];
+      for (let i = 0; i < 3; i++) omega[i] += projection * V[i][k];
+    }
+    return new Vector3D(omega[0], omega[1], omega[2]);
+  }
+
+  /** Set the angular velocity so that the conglomerate carries the given angular momentum. */
+  setAngularMomentum(angularMomentum: Vector3D): void {
+    this.angularVelocity = this.solveAngularVelocity(angularMomentum);
   }
 
   /**

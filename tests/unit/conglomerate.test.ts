@@ -91,10 +91,12 @@ describe('Conglomerate 3D Edge Cases', () => {
       expect(finalDist1).toBeCloseTo(initialDist1, 5);
       expect(finalDist2).toBeCloseTo(initialDist2, 5);
 
-      // After 90 degree rotation around z-axis, particle at (1,0,0) should be near (0,1,0)
+      // update() applies angular damping (0.99 per 1/60 s), so the angle turned in
+      // 1 s is omega * 0.99^60 and not a full 90 degrees.
+      const angle = (Math.PI / 2) * Math.pow(0.99, 60);
       const relPos1 = conglomerate.particles[0].position.subtract(conglomerate.centerOfMass);
-      expect(relPos1.x).toBeCloseTo(0, 5);
-      expect(Math.abs(relPos1.y)).toBeCloseTo(1, 5);
+      expect(relPos1.x).toBeCloseTo(Math.cos(angle), 5);
+      expect(relPos1.y).toBeCloseTo(Math.sin(angle), 5);
       expect(relPos1.z).toBeCloseTo(0, 5);
     });
 
