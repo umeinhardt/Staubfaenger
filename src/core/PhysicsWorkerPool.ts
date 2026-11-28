@@ -55,7 +55,14 @@ export class PhysicsWorkerPool {
     try {
       // Check SharedArrayBuffer support
       this.useSharedArrayBuffer = typeof SharedArrayBuffer !== 'undefined';
-      
+      if (!this.useSharedArrayBuffer) {
+        // Without shared memory every worker would receive all entities and compute
+        // all forces, i.e. N times the work of the main thread plus the copying.
+        // That is never faster than single-threaded, so do not start any workers.
+        console.log('Physics Worker Pool disabled: SharedArrayBuffer is not available (needs cross-origin isolation)');
+        this.enabled = false;
+        return;
+      }
       if (this.useSharedArrayBuffer) {
         // Allocate shared buffers
         // Positions: 3 floats per entity (x, y, z)
@@ -99,6 +106,12 @@ export class PhysicsWorkerPool {
     }
   }
 
+  /**
+   * Largest number of entities the shared buffers can hold
+   */
+  getMaxEntities(): number {
+    return this.maxEntities;
+  }
   /**
    * Check if workers are enabled
    */
@@ -156,7 +169,11 @@ export class PhysicsWorkerPool {
     epsilon: number,
     deltaTime: number
   ): Promise<Map<string, Vector3D>> {
-    const n = Math.min(entities.length, this.maxEntities);
+    if (entities.length > this.maxEntities) {
+      // Entities beyond the buffers would silently get no force
+      throw new Error(`Too many entities for the shared buffers (${entities.length} > ${this.maxEntities})`);
+    }
+    const n = entities.length;
     
     // Write entity data to shared buffers
     const positions = new Float64Array(this.sharedPositions!);

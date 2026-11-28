@@ -73,7 +73,8 @@ export class CollisionDetector {
         const workerCollisions = await this.workerPool.detectCollisionsParallel(entities, this.cellSize);
         
         // Convert worker results to CollisionPair objects
-        if (workerCollisions.length > 0) {
+        // (null means the workers did not handle this call)
+        if (workerCollisions !== null) {
           const entityMap = new Map<string, Entity>();
           for (const entity of entities) {
             entityMap.set(entity.id, entity);

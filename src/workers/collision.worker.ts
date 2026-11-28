@@ -191,7 +191,6 @@ function detectCollisionsShared(
   }
 
   const spatialHash = new SpatialHashWorker(cellSize);
-  const checked = new Set<string>();
   let collisionCount = 0;
 
   // Build spatial hash for ALL entities (needed for nearby queries)
@@ -214,13 +213,9 @@ function detectCollisionsShared(
     const nearby = spatialHash.getNearby({ x: x1, y: y1, z: z1 }, radius1);
 
     for (const j of nearby) {
-      if (i === j) continue;
-
-      // Create unique pair key
-      const pairKey = i < j ? `${i}:${j}` : `${j}:${i}`;
-      if (checked.has(pairKey)) continue;
-      checked.add(pairKey);
-
+      // Every pair is seen from both sides (once per range): report it only from the
+      // lower index, so each pair appears exactly once across all workers
+      if (j <= i) continue;
       const x2 = sharedPositions[j * 3 + 0];
       const y2 = sharedPositions[j * 3 + 1];
       const z2 = sharedPositions[j * 3 + 2];
@@ -231,11 +226,12 @@ function detectCollisionsShared(
         { x: x1, y: y1, z: z1 }, radius1,
         { x: x2, y: y2, z: z2 }, radius2
       )) {
-        // Write collision to shared buffer
-        // Format: [id1, id2, id1, id2, ...]
-        if (collisionCount * 2 + 1 < maxCollisions) {
-          sharedCollisions[collisionCount * 2 + 0] = i;
-          sharedCollisions[collisionCount * 2 + 1] = j;
+        // Reserve a slot in the shared buffer: [count, i1, j1, i2, j2, ...]. The count
+        // keeps growing past maxCollisions so the caller can detect the overflow.
+        const slot = Atomics.add(sharedCollisions, 0, 1);
+        if (slot < maxCollisions) {
+          sharedCollisions[1 + slot * 2 + 0] = i;
+          sharedCollisions[1 + slot * 2 + 1] = j;
           collisionCount++;
         }
       }

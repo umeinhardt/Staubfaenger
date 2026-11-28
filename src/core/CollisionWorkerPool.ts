@@ -52,15 +52,22 @@ export class CollisionWorkerPool {
     try {
       // Check SharedArrayBuffer support
       this.useSharedArrayBuffer = typeof SharedArrayBuffer !== 'undefined';
-      
+      if (!this.useSharedArrayBuffer) {
+        // Without shared memory every worker would receive all entities and run the
+        // full detection, i.e. N times the work of the main thread.
+        console.log('Collision Worker Pool disabled: SharedArrayBuffer is not available (needs cross-origin isolation)');
+        this.enabled = false;
+        return;
+      }
       if (this.useSharedArrayBuffer) {
         // Allocate shared buffers
         // Positions: 3 floats per entity (x, y, z)
         this.sharedPositions = new SharedArrayBuffer(this.maxEntities * 3 * Float64Array.BYTES_PER_ELEMENT);
         // Radii: 1 float per entity
         this.sharedRadii = new SharedArrayBuffer(this.maxEntities * Float64Array.BYTES_PER_ELEMENT);
-        // Collisions: pairs of entity indices [id1, id2, id1, id2, ...]
-        this.sharedCollisions = new SharedArrayBuffer(this.maxCollisions * 2 * Int32Array.BYTES_PER_ELEMENT);
+        // Collisions: [count, i1, j1, i2, j2, ...]. Workers reserve a slot by
+        // incrementing the count atomically, so they never overwrite each other.
+        this.sharedCollisions = new SharedArrayBuffer((1 + this.maxCollisions * 2) * Int32Array.BYTES_PER_ELEMENT);
         
         console.log('Collision Worker Pool: SharedArrayBuffer support ENABLED (zero-copy mode)');
       } else {
@@ -127,10 +134,11 @@ export class CollisionWorkerPool {
   async detectCollisionsParallel(
     entities: Entity[],
     cellSize: number
-  ): Promise<CollisionPair[]> {
-    // Don't use workers if below threshold or not enabled
-    if (!this.enabled || entities.length < this.threshold) {
-      return [];
+  ): Promise<CollisionPair[] | null> {
+    // null = not handled here (disabled, below threshold or too large for the
+    // buffers); an empty array means "handled, no collisions"
+    if (!this.enabled || entities.length < this.threshold || entities.length > this.maxEntities) {
+      return null;
     }
 
     // Use SharedArrayBuffer if available
@@ -148,15 +156,14 @@ export class CollisionWorkerPool {
     entities: Entity[],
     cellSize: number
   ): Promise<CollisionPair[]> {
-    const n = Math.min(entities.length, this.maxEntities);
-    
+    const n = entities.length;
     // Write entity data to shared buffers
     const positions = new Float64Array(this.sharedPositions!);
     const radii = new Float64Array(this.sharedRadii!);
     const collisions = new Int32Array(this.sharedCollisions!);
     
-    // Clear collisions
-    collisions.fill(-1);
+    // Reset the collision count
+    Atomics.store(collisions, 0, 0);
     
     // Write positions and radii
     for (let i = 0; i < n; i++) {
@@ -207,13 +214,15 @@ export class CollisionWorkerPool {
     await Promise.all(promises);
     
     // Read collisions from shared buffer
+    const count = Atomics.load(collisions, 0);
+    if (count > this.maxCollisions) {
+      // Pairs beyond the buffer were dropped: let the caller use the single-threaded path
+      throw new Error(`Too many collisions for the shared buffer (${count} > ${this.maxCollisions})`);
+    }
     const result: CollisionPair[] = [];
-    for (let i = 0; i < this.maxCollisions; i++) {
-      const idx1 = collisions[i * 2 + 0];
-      const idx2 = collisions[i * 2 + 1];
-      
-      if (idx1 === -1 || idx2 === -1) break;
-      
+    for (let i = 0; i < count; i++) {
+      const idx1 = collisions[1 + i * 2 + 0];
+      const idx2 = collisions[1 + i * 2 + 1];
       result.push({
         id1: entities[idx1].id,
         id2: entities[idx2].id

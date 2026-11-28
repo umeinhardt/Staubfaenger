@@ -10,10 +10,16 @@ import { Vector3D } from './Vector3D';
 
 /**
  * Physics engine with Web Worker parallelization
+ *
+ * Workers are opt-in (call setUseWorkers(true) before initialize()) and need
+ * SharedArrayBuffer. Measured on the direct O(N^2) loop, a frame costs under 1 ms
+ * up to ~100 entities and about 17 ms for 1000 entities with flat arrays, so workers
+ * only pay off for large N. The forces arrive asynchronously and are applied after
+ * the current step, using the time step of the step that requested them.
  */
 export class ParallelPhysicsEngine extends PhysicsEngine {
   private workerPool: PhysicsWorkerPool;
-  private useWorkers: boolean = true;
+  private useWorkers: boolean = false;
   private workerThreshold: number = 50; // Use workers only if more than 50 entities
 
   /**
@@ -37,6 +43,10 @@ export class ParallelPhysicsEngine extends PhysicsEngine {
    * Initialize the worker pool
    */
   async initialize(): Promise<void> {
+    if (!this.useWorkers) {
+      console.log('Parallel Physics Engine: Workers not requested, using single-threaded');
+      return;
+    }
     await this.workerPool.initialize();
     if (this.workerPool.isEnabled()) {
       const sabStatus = this.workerPool.isUsingSharedArrayBuffer() ? 'with SharedArrayBuffer (zero-copy)' : 'with postMessage';
@@ -75,7 +85,12 @@ export class ParallelPhysicsEngine extends PhysicsEngine {
    */
   override applyGravity(entities: Entity[], deltaTime: number): void {
     // Use workers if enabled and above threshold
-    if (this.useWorkers && this.workerPool.isEnabled() && entities.length >= this.workerThreshold) {
+    if (
+      this.useWorkers &&
+      this.workerPool.isEnabled() &&
+      entities.length >= this.workerThreshold &&
+      entities.length <= this.workerPool.getMaxEntities()
+    ) {
       this.applyGravityParallel(entities, deltaTime);
     } else {
       // Fall back to single-threaded

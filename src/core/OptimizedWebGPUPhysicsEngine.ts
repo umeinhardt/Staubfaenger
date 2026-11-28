@@ -36,6 +36,9 @@ export class OptimizedWebGPUPhysicsEngine extends ParallelPhysicsEngine {
 
   // Double-buffering for forces
   private previousForces: Float32Array | null = null;
+  // Index of each particle (by id) in previousForces, taken when the computation started.
+  // Particles are added and removed between frames, so array positions cannot be reused.
+  private previousForceIndex: Map<string, number> | null = null;
   private gpuComputeInProgress: boolean = false;
   
   // Timeout tracking
@@ -306,14 +309,17 @@ export class OptimizedWebGPUPhysicsEngine extends ParallelPhysicsEngine {
     if (this.useGPU && this.device && particles.length >= this.gpuThreshold) {
       try {
         // Apply forces from previous frame (double-buffering)
-        if (this.previousForces && this.previousForces.length >= particles.length * 4) {
-          for (let i = 0; i < particles.length; i++) {
-            const fx = this.previousForces[i * 4 + 0];
-            const fy = this.previousForces[i * 4 + 1];
-            const fz = this.previousForces[i * 4 + 2];
-            
-            const force = new Vector3D(fx, fy, fz);
-            particles[i].applyForce(force, deltaTime);
+        // Particles that did not exist when the forces were computed get none yet.
+        if (this.previousForces && this.previousForceIndex) {
+          for (const particle of particles) {
+            const i = this.previousForceIndex.get(particle.id);
+            if (i === undefined) continue;
+            const force = new Vector3D(
+              this.previousForces[i * 4 + 0],
+              this.previousForces[i * 4 + 1],
+              this.previousForces[i * 4 + 2]
+            );
+            particle.applyForce(force, deltaTime);
           }
         }
 
@@ -353,7 +359,8 @@ export class OptimizedWebGPUPhysicsEngine extends ParallelPhysicsEngine {
    */
   private startGPUCompute(particles: Particle[]): void {
     this.gpuComputeInProgress = true;
-    
+    const forceIndex = new Map<string, number>();
+    particles.forEach((particle, i) => forceIndex.set(particle.id, i));
     // Add 100ms timeout for compute operations
     const computePromise = this.computeGravityGPU(particles);
     const timeoutPromise = new Promise<Float32Array>((_, reject) => 
@@ -363,6 +370,7 @@ export class OptimizedWebGPUPhysicsEngine extends ParallelPhysicsEngine {
     Promise.race([computePromise, timeoutPromise])
       .then(forces => {
         this.previousForces = forces;
+        this.previousForceIndex = forceIndex;
         this.gpuComputeInProgress = false;
         // Reset timeout count on success
         this.timeoutCount = 0;
@@ -393,14 +401,13 @@ export class OptimizedWebGPUPhysicsEngine extends ParallelPhysicsEngine {
    * Compute gravity on GPU (async)
    */
   private async computeGravityGPU(particles: Particle[]): Promise<Float32Array> {
-    if (!this.device || !this.computePipeline || !this.bindGroup) {
+    if (!this.device || !this.computePipeline) {
       throw new Error('WebGPU not initialized');
     }
-
     const numParticles = particles.length;
+    // The bind group is created together with the buffer pool, so it only exists after this call
     this.ensureBufferPool(numParticles);
-
-    if (!this.bufferPool) {
+    if (!this.bufferPool || !this.bindGroup) {
       throw new Error('Buffer pool not created');
     }
 
@@ -424,7 +431,11 @@ export class OptimizedWebGPUPhysicsEngine extends ParallelPhysicsEngine {
     // Update parameters
     const G = (this.gravityFormula as any).G || 1.0;
     const epsilon = (this.gravityFormula as any).epsilon || 0.01;
-    const params = new Float32Array([G, epsilon, numParticles, 0]);
+    // Params { G: f32, epsilon: f32, numParticles: u32, padding: u32 }: numParticles must be
+    // written as an integer, not as the bits of a float
+    const params = new ArrayBuffer(16);
+    new Float32Array(params, 0, 2).set([G, epsilon]);
+    new Uint32Array(params, 8, 2).set([numParticles, 0]);
     this.device.queue.writeBuffer(this.bufferPool.paramBuffer, 0, params);
 
     // Create command encoder
