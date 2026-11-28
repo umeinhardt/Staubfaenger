@@ -17,7 +17,11 @@ export default defineConfig(({ command, mode }) => {
     },
     test: {
       globals: true,
-      environment: 'jsdom'
+      environment: 'jsdom',
+      // Benchmarks run with `npm run bench`, never with the tests
+      benchmark: {
+        include: ['benchmarks/**/*.bench.ts']
+      }
     }
   };
 });

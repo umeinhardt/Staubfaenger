@@ -23,3 +23,6 @@ Thumbs.db
 # Logs
 *.log
 npm-debug.log*
+
+benchmarks/results/*
+!benchmarks/results/baseline.json
