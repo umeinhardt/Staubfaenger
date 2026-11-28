@@ -6,6 +6,7 @@ import { PhysicsEngine } from '../../src/core/PhysicsEngine';
 import { Renderer, RenderConfig } from '../../src/core/Renderer';
 import { NewtonianGravity } from '../../src/core/GravityFormula';
 import { Boundary } from '../../src/core/Boundary';
+import { Camera } from '../../src/core/Camera';
 import { Vector3D } from '../../src/core/Vector3D';
 import { JSDOM } from 'jsdom';
 import { createWebGLMock } from '../helpers/webgl-mock';
@@ -77,7 +78,7 @@ describe('SimulationEngine', () => {
     renderer = new Renderer(canvas, renderConfig);
     
     // Create camera controller
-    const camera = renderer.getCamera();
+    const camera = new Camera(canvas, bounds);
 
     // Create simulation engine
     simulationEngine = new SimulationEngine(

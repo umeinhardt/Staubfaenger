@@ -6,6 +6,8 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { ParticleManager, ParticleSpawnConfig } from '../../src/core/ParticleManager';
 import { CollisionDetector } from '../../src/core/CollisionDetector';
 import { PhysicsEngine } from '../../src/core/PhysicsEngine';
@@ -16,6 +18,7 @@ import { GUIController } from '../../src/core/GUIController';
 import { Boundary } from '../../src/core/Boundary';
 import { Vector3D } from '../../src/core/Vector3D';
 import { Camera } from '../../src/core/Camera';
+import { installWebGLMock } from '../helpers/webgl-mock';
 
 describe('GUI Interaction Integration Tests', () => {
   let particleManager: ParticleManager;
@@ -48,137 +51,15 @@ describe('GUI Interaction Integration Tests', () => {
 
   beforeEach(() => {
     // Create DOM elements
-    document.body.innerHTML = `
-      <canvas id="canvas" width="800" height="600"></canvas>
-      <button id="playButton">Play</button>
-      <button id="pauseButton">Pause</button>
-      <button id="resetButton">Reset</button>
-      <input type="range" id="spawnRate" min="0.1" max="10" step="0.1" value="2">
-      <span id="spawnRateValue">2.0</span>
-      <input type="number" id="maxParticles" min="0" max="10000" step="1" value="0">
-      <span id="particlesSpawnedValue">0 / 0</span>
-      <input type="range" id="massMin" min="0.1" max="50" step="0.1" value="1">
-      <span id="massMinValue">1.0</span>
-      <input type="range" id="massMax" min="0.1" max="50" step="0.1" value="10">
-      <span id="massMaxValue">10.0</span>
-      <input type="range" id="energyMin" min="1" max="500" step="1" value="10">
-      <span id="energyMinValue">10</span>
-      <input type="range" id="energyMax" min="1" max="500" step="1" value="100">
-      <span id="energyMaxValue">100</span>
-      <input type="range" id="elasticity" min="0" max="1" step="0.01" value="0">
-      <span id="elasticityValue">0.00</span>
-      <input type="range" id="accuracy" min="1" max="10" step="1" value="1">
-      <span id="accuracyValue">1</span>
-      <input type="range" id="timeScale" min="0.1" max="5" step="0.1" value="1">
-      <span id="timeScaleValue">1.0x</span>
-      <select id="colorMode">
-        <option value="mass">Mass</option>
-        <option value="velocity">Velocity</option>
-        <option value="energy">Energy</option>
-      </select>
-      <input type="checkbox" id="showVelocity">
-      <span id="statsParticleCount">0</span>
-      <span id="statsConglomerateCount">0</span>
-      <span id="statsFPS">0</span>
-    `;
+    // Use the real control panel so the test DOM cannot drift from index.html
+    const html = readFileSync(resolve(__dirname, '../../index.html'), 'utf8');
+    document.body.innerHTML = html.slice(html.indexOf('<body>') + 6, html.indexOf('<script', html.indexOf('<body>')))
+      + '<span id="statsParticleCount">0</span><span id="statsConglomerateCount">0</span><span id="statsFPS">0</span>';
 
     canvas = document.getElementById('canvas') as HTMLCanvasElement;
 
     // Mock WebGL context for Three.js
-    const mockWebGLContext: any = {
-      canvas: canvas,
-      drawingBufferWidth: 800,
-      drawingBufferHeight: 600,
-      VERSION: 0x1F00,
-      VERTEX_SHADER: 0x8B31,
-      FRAGMENT_SHADER: 0x8B30,
-      HIGH_FLOAT: 0x8DF2,
-      MEDIUM_FLOAT: 0x8DF1,
-      LOW_FLOAT: 0x8DF0,
-    };
-    
-    mockWebGLContext.getParameter = vi.fn((param) => {
-      // Return appropriate values for common parameters
-      if (param === mockWebGLContext.VERSION) return 'WebGL 2.0';
-      if (param === 0x8B4C) return 16; // MAX_VERTEX_UNIFORM_VECTORS
-      if (param === 0x8DFD) return 16; // MAX_TEXTURE_IMAGE_UNITS
-      if (param === 0x8872) return 16; // MAX_COMBINED_TEXTURE_IMAGE_UNITS
-      if (param === 0x0D33) return [16384, 16384]; // MAX_VIEWPORT_DIMS
-      return 0;
-    });
-    
-    Object.assign(mockWebGLContext, {
-      getExtension: vi.fn(() => ({})),
-      getShaderPrecisionFormat: vi.fn(() => ({
-        precision: 23,
-        rangeMin: 127,
-        rangeMax: 127
-      })),
-      createProgram: vi.fn(() => ({})),
-      createShader: vi.fn(() => ({})),
-      shaderSource: vi.fn(),
-      compileShader: vi.fn(),
-      attachShader: vi.fn(),
-      linkProgram: vi.fn(),
-      useProgram: vi.fn(),
-      getProgramParameter: vi.fn(() => true),
-      getShaderParameter: vi.fn(() => true),
-      enable: vi.fn(),
-      disable: vi.fn(),
-      clear: vi.fn(),
-      clearColor: vi.fn(),
-      viewport: vi.fn(),
-      getUniformLocation: vi.fn(() => ({})),
-      getAttribLocation: vi.fn(() => 0),
-      uniform1f: vi.fn(),
-      uniform2f: vi.fn(),
-      uniform3f: vi.fn(),
-      uniform4f: vi.fn(),
-      uniformMatrix4fv: vi.fn(),
-      createBuffer: vi.fn(() => ({})),
-      bindBuffer: vi.fn(),
-      bufferData: vi.fn(),
-      enableVertexAttribArray: vi.fn(),
-      vertexAttribPointer: vi.fn(),
-      drawArrays: vi.fn(),
-      drawElements: vi.fn(),
-      createTexture: vi.fn(() => ({})),
-      bindTexture: vi.fn(),
-      texImage2D: vi.fn(),
-      texParameteri: vi.fn(),
-      createFramebuffer: vi.fn(() => ({})),
-      bindFramebuffer: vi.fn(),
-      createRenderbuffer: vi.fn(() => ({})),
-      bindRenderbuffer: vi.fn(),
-      renderbufferStorage: vi.fn(),
-      framebufferRenderbuffer: vi.fn(),
-      framebufferTexture2D: vi.fn(),
-      checkFramebufferStatus: vi.fn(() => 0x8CD5), // FRAMEBUFFER_COMPLETE
-      deleteBuffer: vi.fn(),
-      deleteFramebuffer: vi.fn(),
-      deleteProgram: vi.fn(),
-      deleteRenderbuffer: vi.fn(),
-      deleteShader: vi.fn(),
-      deleteTexture: vi.fn(),
-      depthFunc: vi.fn(),
-      depthMask: vi.fn(),
-      depthRange: vi.fn(),
-      blendEquation: vi.fn(),
-      blendFunc: vi.fn(),
-      cullFace: vi.fn(),
-      frontFace: vi.fn(),
-      lineWidth: vi.fn(),
-      polygonOffset: vi.fn(),
-      scissor: vi.fn(),
-    });
-
-    // Mock getContext to return WebGL context
-    canvas.getContext = vi.fn((contextType: string) => {
-      if (contextType === 'webgl' || contextType === 'webgl2') {
-        return mockWebGLContext as any;
-      }
-      return null;
-    });
+    installWebGLMock(canvas);
 
     // Initialize 3D boundary
     boundary = new Boundary(

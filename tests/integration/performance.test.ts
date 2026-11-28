@@ -4,12 +4,16 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { ParticleManager, ParticleSpawnConfig, Rectangle } from '../../src/core/ParticleManager';
+import { ParticleManager, ParticleSpawnConfig } from '../../src/core/ParticleManager';
+import { Boundary } from '../../src/core/Boundary';
+import { Vector3D } from '../../src/core/Vector3D';
+import { Camera } from '../../src/core/Camera';
 import { CollisionDetector } from '../../src/core/CollisionDetector';
 import { PhysicsEngine } from '../../src/core/PhysicsEngine';
 import { NewtonianGravity } from '../../src/core/GravityFormula';
 import { SimulationEngine, SimulationConfig } from '../../src/core/SimulationEngine';
 import { Renderer, RenderConfig } from '../../src/core/Renderer';
+import { installWebGLMock } from '../helpers/webgl-mock';
 
 describe('Performance Integration Tests', () => {
   let particleManager: ParticleManager;
@@ -19,12 +23,10 @@ describe('Performance Integration Tests', () => {
   let simulationEngine: SimulationEngine;
   let canvas: HTMLCanvasElement;
 
-  const bounds: Rectangle = {
-    x: -400,
-    y: -300,
-    width: 800,
-    height: 600
-  };
+  const bounds = new Boundary(
+    new Vector3D(-400, -300, -300),
+    new Vector3D(400, 300, 300)
+  );
 
   const particleSpawnConfig: ParticleSpawnConfig = {
     spawnRate: 10,
@@ -50,20 +52,7 @@ describe('Performance Integration Tests', () => {
     canvas.width = 800;
     canvas.height = 600;
 
-    // Mock canvas context for testing
-    const mockContext = {
-      fillStyle: '',
-      strokeStyle: '',
-      lineWidth: 0,
-      fillRect: () => {},
-      beginPath: () => {},
-      arc: () => {},
-      fill: () => {},
-      stroke: () => {},
-      moveTo: () => {},
-      lineTo: () => {},
-    };
-    canvas.getContext = () => mockContext as any;
+    installWebGLMock(canvas);
 
     particleManager = new ParticleManager(bounds, particleSpawnConfig);
     collisionDetector = new CollisionDetector(20);
@@ -76,6 +65,7 @@ describe('Performance Integration Tests', () => {
       collisionDetector,
       physicsEngine,
       renderer,
+      new Camera(canvas, bounds),
       simulationConfig
     );
   });

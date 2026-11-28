@@ -581,8 +581,61 @@ export function createWebGLMock(): WebGLRenderingContext {
     vertexAttrib4f: () => {},
     vertexAttrib4fv: () => {},
     vertexAttribPointer: () => {},
-    viewport: () => {}
+    viewport: () => {},
+    // WebGL2
+    createVertexArray: () => ({}),
+    bindVertexArray: () => {},
+    deleteVertexArray: () => {},
+    isVertexArray: () => true,
+    vertexAttribDivisor: () => {},
+    drawArraysInstanced: () => {},
+    drawElementsInstanced: () => {},
+    drawBuffers: () => {},
+    texStorage2D: () => {},
+    texStorage3D: () => {},
+    blitFramebuffer: () => {},
+    renderbufferStorageMultisample: () => {},
+    getUniformBlockIndex: () => 0,
+    uniformBlockBinding: () => {},
+    bindBufferBase: () => {},
+    bindBufferRange: () => {},
+    createTransformFeedback: () => ({}),
+    createQuery: () => ({}),
+    createSampler: () => ({}),
+    getFragDataLocation: () => 0,
+    clearBufferfv: () => {},
+    clearBufferiv: () => {},
+    clearBufferuiv: () => {},
+    clearBufferfi: () => {},
+    readBuffer: () => {}
   };
 
   return mock as any;
+}
+
+/**
+ * Makes `canvas.getContext('webgl' | 'webgl2')` return the shared WebGL mock.
+ * Other context types return null, as in a browser without 2D support in jsdom.
+ */
+export function installWebGLMock(canvas: HTMLCanvasElement): WebGLRenderingContext {
+  const mock = createWebGLMock() as any;
+  mock.canvas = canvas;
+  canvas.getContext = ((contextType: string) =>
+    contextType === 'webgl' || contextType === 'webgl2' || contextType === 'experimental-webgl'
+      ? mock
+      : null) as any;
+  return mock;
+}
+
+/**
+ * Minimal Worker stand-in for jsdom, which has no Worker. It never answers,
+ * so code paths that wait for worker replies must not be exercised with it.
+ */
+export class FakeWorker {
+  onmessage: ((e: unknown) => void) | null = null;
+  constructor(_url?: unknown, _options?: unknown) {}
+  postMessage(_message?: unknown, _transfer?: unknown): void {}
+  addEventListener(): void {}
+  removeEventListener(): void {}
+  terminate(): void {}
 }

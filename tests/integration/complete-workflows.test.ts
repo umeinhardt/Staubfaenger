@@ -16,61 +16,7 @@ import { Renderer, RenderConfig } from '../../src/core/Renderer';
 import { Camera } from '../../src/core/Camera';
 import { PerformanceBenchmark, BenchmarkConfig } from '../../src/core/PerformanceBenchmark';
 import { Particle } from '../../src/core/Particle';
-
-// Mock WebGL context
-function createMockWebGLContext(canvas: HTMLCanvasElement) {
-  return {
-    canvas: canvas,
-    drawingBufferWidth: 800,
-    drawingBufferHeight: 600,
-    getParameter: () => 16,
-    getExtension: () => null,
-    createProgram: () => ({}),
-    createShader: () => ({}),
-    shaderSource: () => {},
-    compileShader: () => {},
-    attachShader: () => {},
-    linkProgram: () => {},
-    getProgramParameter: () => true,
-    getShaderParameter: () => true,
-    useProgram: () => {},
-    createBuffer: () => ({}),
-    bindBuffer: () => {},
-    bufferData: () => {},
-    enableVertexAttribArray: () => {},
-    vertexAttribPointer: () => {},
-    getUniformLocation: () => ({}),
-    uniformMatrix4fv: () => {},
-    uniform1f: () => {},
-    uniform3fv: () => {},
-    clear: () => {},
-    clearColor: () => {},
-    enable: () => {},
-    disable: () => {},
-    depthFunc: () => {},
-    viewport: () => {},
-    drawArrays: () => {},
-    drawElements: () => {},
-    createTexture: () => ({}),
-    bindTexture: () => {},
-    texImage2D: () => {},
-    texParameteri: () => {},
-    generateMipmap: () => {},
-    activeTexture: () => {},
-    createFramebuffer: () => ({}),
-    bindFramebuffer: () => {},
-    framebufferTexture2D: () => {},
-    checkFramebufferStatus: () => 36053,
-    deleteBuffer: () => {},
-    deleteProgram: () => {},
-    deleteShader: () => {},
-    deleteTexture: () => {},
-    deleteFramebuffer: () => {},
-    getAttribLocation: () => 0,
-    blendFunc: () => {},
-    blendEquation: () => {},
-  };
-}
+import { installWebGLMock, FakeWorker } from '../helpers/webgl-mock';
 
 describe('Complete Workflow Integration Tests', () => {
   let particleManager: ParticleManager;
@@ -102,6 +48,7 @@ describe('Complete Workflow Integration Tests', () => {
   };
 
   beforeEach(() => {
+    vi.stubGlobal('Worker', FakeWorker);
     // Create 3D boundary
     boundary = new Boundary(
       new Vector3D(-100, -100, -100),
@@ -113,14 +60,7 @@ describe('Complete Workflow Integration Tests', () => {
     canvas.width = 800;
     canvas.height = 600;
 
-    // Mock getContext to return WebGL context
-    const mockContext = createMockWebGLContext(canvas);
-    canvas.getContext = vi.fn((contextType: string) => {
-      if (contextType === 'webgl' || contextType === 'webgl2') {
-        return mockContext as any;
-      }
-      return null;
-    });
+    installWebGLMock(canvas);
 
     // Initialize components
     particleManager = new ParticleManager(boundary, particleSpawnConfig);
@@ -141,6 +81,7 @@ describe('Complete Workflow Integration Tests', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     // Clean up
     if (simulationEngine && simulationEngine.getIsRunning()) {
       simulationEngine.pause();
@@ -562,9 +503,7 @@ describe('Complete Workflow Integration Tests', () => {
       // Run simulation (should work regardless of GPU availability)
       const entities = particleManager.getAllEntities();
       
-      await expect(
-        physicsEngine.applyGravity(entities, 0.016)
-      ).resolves.not.toThrow();
+      expect(() => physicsEngine.applyGravity(entities, 0.016)).not.toThrow();
 
       particleManager.update(0.016);
 
@@ -630,9 +569,7 @@ describe('Complete Workflow Integration Tests', () => {
 
       // Verify simulation still works
       const entities = particleManager.getAllEntities();
-      await expect(
-        physicsEngine.applyGravity(entities, 0.016)
-      ).resolves.not.toThrow();
+      expect(() => physicsEngine.applyGravity(entities, 0.016)).not.toThrow();
     });
 
     it('should handle memory pressure with many particles', async () => {
@@ -650,9 +587,7 @@ describe('Complete Workflow Integration Tests', () => {
       const entities = particleManager.getAllEntities();
       
       // Should handle large particle count
-      await expect(
-        physicsEngine.applyGravity(entities, 0.016)
-      ).resolves.not.toThrow();
+      expect(() => physicsEngine.applyGravity(entities, 0.016)).not.toThrow();
 
       expect(() => renderer.render(entities)).not.toThrow();
 

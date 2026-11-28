@@ -14,6 +14,7 @@ import { NewtonianGravity } from '../../src/core/GravityFormula';
 import { SimulationEngine, SimulationConfig } from '../../src/core/SimulationEngine';
 import { Renderer, RenderConfig } from '../../src/core/Renderer';
 import { Camera } from '../../src/core/Camera';
+import { installWebGLMock } from '../helpers/webgl-mock';
 
 describe('3D Simulation Cycle Integration Tests', () => {
   let particleManager: ParticleManager;
@@ -53,6 +54,7 @@ describe('3D Simulation Cycle Integration Tests', () => {
 
     // Create canvas element
     canvas = document.createElement('canvas');
+    installWebGLMock(canvas);
     canvas.width = 800;
     canvas.height = 600;
 
@@ -184,7 +186,7 @@ describe('3D Simulation Cycle Integration Tests', () => {
     expect(finalVelocity1).toBeGreaterThan(initialVelocity1);
   });
 
-  it('should detect and resolve collisions in 3D', () => {
+  it('should detect and resolve collisions in 3D', async () => {
     // Create two particles that will collide
     const p1 = particleManager.spawnParticle();
     const p2 = particleManager.spawnParticle();
@@ -196,7 +198,7 @@ describe('3D Simulation Cycle Integration Tests', () => {
     p2!.mass = 5;
 
     const entities = particleManager.getAllEntities();
-    const collisions = collisionDetector.detectCollisions(entities);
+    const collisions = await collisionDetector.detectCollisions(entities);
 
     expect(collisions.length).toBeGreaterThan(0);
   });
@@ -354,7 +356,7 @@ describe('3D Simulation Cycle Integration Tests', () => {
     expect(finalMomentum.z).toBeCloseTo(initialMomentum.z, 0);
   });
 
-  it('should test spatial hash performance with many particles in 3D', () => {
+  it('should test spatial hash performance with many particles in 3D', async () => {
     // Spawn many particles
     for (let i = 0; i < 50; i++) {
       particleManager.spawnParticle();
@@ -365,7 +367,7 @@ describe('3D Simulation Cycle Integration Tests', () => {
 
     // Measure collision detection performance
     const startTime = performance.now();
-    const collisions = collisionDetector.detectCollisions(entities);
+    const collisions = await collisionDetector.detectCollisions(entities);
     const endTime = performance.now();
 
     // Should complete in reasonable time (< 100ms for 50 particles)
