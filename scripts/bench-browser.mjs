@@ -16,10 +16,9 @@
  *
  * The scenes use only the public API of the running app (window.simulationEngine).
  */
-import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { chromium } from 'playwright-core';
+import { startServer, openApp, installProbes, buildScene } from './lib/browser.mjs';
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => {
@@ -29,101 +28,6 @@ const option = (name, fallback) => {
 const outPath = option('--out', null);
 const vsync = args.includes('--vsync');
 const seconds = Number(option('--seconds', 6));
-const PORT = 5199;
-
-// ---------------------------------------------------------------- dev server
-function startServer() {
-  return new Promise((resolve, reject) => {
-    const server = spawn('npx', ['vite', '--port', String(PORT), '--strictPort'], {
-      env: { ...process.env, PATH: `/opt/homebrew/bin:${process.env.PATH}` },
-      stdio: ['ignore', 'pipe', 'pipe']
-    });
-    const timer = setTimeout(() => reject(new Error('dev server did not start')), 60000);
-    server.stdout.on('data', chunk => {
-      if (String(chunk).includes('Local:')) {
-        clearTimeout(timer);
-        resolve(server);
-      }
-    });
-    server.stderr.on('data', chunk => process.stderr.write(chunk));
-    server.on('exit', code => reject(new Error(`dev server exited with ${code}`)));
-  });
-}
-
-// ------------------------------------------------- code that runs in the page
-/** Install timers around update/render and a frame interval recorder (once) */
-const installProbes = () => {
-  if (window.__probes) return;
-  const probes = (window.__probes = { update: [], render: [], frames: [], on: false });
-  const engine = window.simulationEngine;
-  const renderer = engine.getRenderer();
-  const update = engine.update.bind(engine);
-  engine.update = async dt => {
-    const t = performance.now();
-    await update(dt);
-    if (probes.on) probes.update.push(performance.now() - t);
-  };
-  const render = renderer.render.bind(renderer);
-  renderer.render = entities => {
-    const t = performance.now();
-    render(entities);
-    if (probes.on) probes.render.push(performance.now() - t);
-  };
-  let last = performance.now();
-  const tick = now => {
-    if (probes.on) probes.frames.push(now - last);
-    last = now;
-    requestAnimationFrame(tick);
-  };
-  requestAnimationFrame(tick);
-};
-
-/** Build a scene: `free` free particles and `blobs` conglomerates of `size` particles each */
-const buildScene = ({ free, blobs, size, instanced }) => {
-  const engine = window.simulationEngine;
-  const manager = engine.getParticleManager();
-  const renderer = engine.getRenderer();
-  manager.clear();
-  manager.disableInjection();
-  renderer.setInstancedRendering(instanced);
-
-  // Deterministic placement
-  let seed = 12345;
-  const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  const b = manager.bounds;
-  const span = ['x', 'y', 'z'].map(a => (b.max[a] - b.min[a]) * 0.8);
-  const mid = ['x', 'y', 'z'].map(a => (b.max[a] + b.min[a]) / 2);
-  const at = (c, spread) => ({
-    x: c[0] + (rnd() - 0.5) * spread,
-    y: c[1] + (rnd() - 0.5) * spread,
-    z: c[2] + (rnd() - 0.5) * spread
-  });
-  const place = (p, c, spread, speed) => {
-    const pos = at(c, spread);
-    p.position = new p.position.constructor(pos.x, pos.y, pos.z);
-    p.velocity = new p.velocity.constructor((rnd() - 0.5) * speed, (rnd() - 0.5) * speed, (rnd() - 0.5) * speed);
-  };
-
-  for (let i = 0; i < free; i++) {
-    const p = manager.spawnParticle();
-    place(p, mid, span[0], 10);
-  }
-  for (let k = 0; k < blobs; k++) {
-    const centre = [mid[0] + (rnd() - 0.5) * span[0], mid[1] + (rnd() - 0.5) * span[1], mid[2] + (rnd() - 0.5) * span[2]];
-    const radius = Math.cbrt(size) * 4;
-    let blob = null;
-    for (let i = 0; i < size; i++) {
-      const p = manager.spawnParticle();
-      place(p, centre, radius, 1);
-      if (i === 1) {
-        blob = manager.createConglomerate(manager.particles[manager.particles.length - 2], p);
-      } else if (i > 1) {
-        blob = manager.mergeParticleWithConglomerate(p, blob);
-      }
-    }
-  }
-  return { particles: manager.getParticleCount(), conglomerates: manager.getConglomerateCount() };
-};
 
 const stats = a => {
   const s = [...a].sort((x, y) => x - y);
@@ -168,22 +72,9 @@ const fmt = n => (Number.isFinite(n) ? n.toFixed(n >= 10 ? 1 : 2) : '-');
 const server = await startServer();
 let browser;
 try {
-  browser = await chromium.launch({
-    channel: 'chrome',
-    headless: false,
-    args: [
-      '--window-size=1400,900',
-      '--disable-background-timer-throttling',
-      '--disable-renderer-backgrounding',
-      '--disable-backgrounding-occluded-windows',
-      ...(vsync ? [] : ['--disable-frame-rate-limit', '--disable-gpu-vsync'])
-    ]
-  });
-  const page = await browser.newPage({ viewport: { width: 1400, height: 850 } });
-  page.on('pageerror', e => console.error('page error:', e.message));
-  await page.goto(`http://localhost:${PORT}/`);
-  await page.waitForFunction(() => window.simulationEngine && window.simulationEngine.getRenderer, null, { timeout: 60000 });
-  await page.bringToFront();
+  const opened = await openApp({ vsync });
+  browser = opened.browser;
+  const page = opened.page;
   await page.evaluate(installProbes);
 
   const info = await page.evaluate(() => {

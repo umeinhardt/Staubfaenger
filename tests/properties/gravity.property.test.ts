@@ -113,9 +113,9 @@ describe('Property 4: Newton\'sche Gravitationsformel', () => {
           const force1 = gravity.calculate(m1, m2, distance);
           const force2 = gravity.calculate(m1 * scaleFactor, m2, distance);
           
-          // Force should scale linearly with mass
-          // Use 6 decimal places for numerical stability with large values
-          expect(force2).toBeCloseTo(force1 * scaleFactor, 6);
+          // Force should scale linearly with mass. The forces reach 1e9, so compare
+          // relative to the value (an absolute tolerance is below the rounding error).
+          expect(Math.abs(force2 - force1 * scaleFactor) / (force1 * scaleFactor)).toBeLessThan(1e-12);
         }
       ),
       { numRuns: 100 }

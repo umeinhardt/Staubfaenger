@@ -28,6 +28,36 @@ export interface InstancedRenderingConfig {
 }
 
 /**
+ * Linear value of an 8 bit sRGB channel. Frozen colors are stored as sRGB hex numbers;
+ * `new THREE.Color(hex)` converts them like this, once per channel.
+ */
+const SRGB_TO_LINEAR: Float64Array = (() => {
+  const lut = new Float64Array(256);
+  const color = new THREE.Color();
+  for (let i = 0; i < 256; i++) {
+    color.setHex(i << 16);
+    lut[i] = color.r;
+  }
+  return lut;
+})();
+
+/**
+ * Material for all particles: Phong with a per-instance color and an emissive glow of
+ * 15 % of that color (what the one-mesh-per-particle path sets per material).
+ */
+function createParticleMaterial(): THREE.MeshPhongMaterial {
+  const material = new THREE.MeshPhongMaterial({ shininess: 100, specular: 0x444444 });
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += diffuseColor.rgb * 0.15;'
+    );
+  };
+  material.customProgramCacheKey = () => 'particle-emissive-0.15';
+  return material;
+}
+
+/**
  * Renderer class for 3D visualization using Three.js
  * Provides hardware-accelerated WebGL rendering of particles and conglomerates
  */
@@ -51,18 +81,18 @@ export class Renderer {
   private instanceMatrices: Float32Array | null = null;
   private instanceColors: Float32Array | null = null;
 
-  // Color ranges for different modes (now used for rank-based distribution)
-  private massColorRange = { min: 0, max: 1 };
-  private velocityColorRange = { min: 0, max: 1 };
-  private energyColorRange = { min: 0, max: 1 };
-  private ageColorRange = { min: 0, max: 1 };
-  
-  // Rank maps for each color mode (maps entity/particle ID to rank)
-  private massRanks: Map<string, number> = new Map();
-  private velocityRanks: Map<string, number> = new Map();
-  private energyRanks: Map<string, number> = new Map();
-  private ageRanks: Map<string, number> = new Map();
-  
+  // Rank of every particle for the active color mode, in render order (free particles in
+  // entity order, members of a conglomerate where the conglomerate is). Ranks spread the
+  // colors over the full spectrum whatever the values are.
+  private rankSlots: Float64Array = new Float64Array(0);
+  private rankCount = 0; // number of valid entries in rankSlots (0 = not computed)
+  private maxRank = 1;
+  private rankKeys: Float64Array = new Float64Array(0);
+  private rankOrder: number[] = [];
+  // id -> rank, only filled for the one-mesh-per-particle path (getColor looks ids up)
+  private rankById: Map<string, number> = new Map();
+  private particleScratch: Particle[] = [];
+  private readonly colorScratch = new THREE.Color();
   // Energy dissipation sparks
   private sparks: Array<{ mesh: THREE.Mesh; lifetime: number; maxLifetime: number }> = [];
 
@@ -77,9 +107,10 @@ export class Renderer {
     this.particleMeshes = new Map();
     this.velocityArrows = new Map();
 
-    // Initialize instanced rendering config with defaults (disabled by default)
+    // Instanced rendering is the default: one draw call for all particles, free or in a
+    // conglomerate. The one-mesh-per-particle path remains available.
     this.instancedRenderingConfig = {
-      enabled: false,
+      enabled: true,
       maxInstances: 10000,
       updateBatchSize: 100
     };
@@ -115,6 +146,7 @@ export class Renderer {
 
     // Set up lighting
     this.setupLighting();
+    this.initializeInstancedRendering(this.instancedRenderingConfig);
   }
 
   /**
@@ -143,33 +175,28 @@ export class Renderer {
    */
   initializeInstancedRendering(config: InstancedRenderingConfig): void {
     this.instancedRenderingConfig = config;
-    
     if (!config.enabled) {
       return;
     }
-    
-    // Create instanced mesh for particles
-    const geometry = new THREE.SphereGeometry(1, 16, 16); // Unit sphere
-    const material = new THREE.MeshPhongMaterial({
-      shininess: 100,
-      specular: 0x444444
-    });
-    
-    this.particleInstancedMesh = new THREE.InstancedMesh(
-      geometry,
-      material,
-      config.maxInstances
-    );
-    
-    // Allocate instance attribute arrays
-    this.instanceMatrices = new Float32Array(config.maxInstances * 16);
-    this.instanceColors = new Float32Array(config.maxInstances * 3);
-    
+    this.particleInstancedMesh = this.createInstancedMesh(config.maxInstances);
     this.scene.add(this.particleInstancedMesh);
-    
+    this.instanceMatrices = null;
+    this.instanceColors = null;
     console.log(`Instanced rendering initialized: ${config.maxInstances} max instances`);
   }
 
+  /**
+   * Create the one mesh that draws every particle (free and in conglomerates)
+   */
+  private createInstancedMesh(capacity: number): THREE.InstancedMesh {
+    const geometry = new THREE.SphereGeometry(1, 16, 16); // Unit sphere, scaled per instance
+    const mesh = new THREE.InstancedMesh(geometry, createParticleMaterial(), capacity);
+    mesh.setColorAt(0, this.colorScratch.setRGB(1, 1, 1)); // creates the instance color attribute
+    // The mesh covers the whole simulation. Three.js would cache a bounding sphere from the
+    // first frame and cull the mesh when particles later move outside of it.
+    mesh.frustumCulled = false;
+    return mesh;
+  }
   /**
    * Get the Three.js camera instance
    * @returns Camera object
@@ -220,93 +247,34 @@ export class Renderer {
    * @param entities - Array of particles and conglomerates to render
    */
   render(entities: (Particle | Conglomerate)[]): void {
+    const instanced = this.instancedRenderingConfig.enabled && this.particleInstancedMesh !== null;
+
     // Collect all particles (including those in conglomerates) for ranking
-    const allParticles: Particle[] = [];
+    const allParticles = this.particleScratch;
+    allParticles.length = 0;
     for (const entity of entities) {
       if (entity instanceof Particle) {
         allParticles.push(entity);
       } else if (entity instanceof Conglomerate) {
-        allParticles.push(...entity.particles);
+        for (const particle of entity.particles) {
+          allParticles.push(particle);
+        }
       }
     }
+    this.computeRanks(allParticles, !instanced);
 
-    if (allParticles.length > 0) {
-      // Calculate ranks for all color modes to ensure full spectrum usage
-      const maxRank = Math.max(allParticles.length - 1, 1);
-
-      // Mass ranks
-      const sortedByMass = [...allParticles].sort((a, b) => a.mass - b.mass);
-      this.massRanks = new Map();
-      sortedByMass.forEach((particle, index) => {
-        this.massRanks.set(particle.id, index);
-      });
-      this.massColorRange.min = 0;
-      this.massColorRange.max = maxRank;
-
-      // Velocity ranks
-      const sortedByVelocity = [...allParticles].sort((a, b) => 
-        a.velocity.magnitude() - b.velocity.magnitude()
-      );
-      this.velocityRanks = new Map();
-      sortedByVelocity.forEach((particle, index) => {
-        this.velocityRanks.set(particle.id, index);
-      });
-      this.velocityColorRange.min = 0;
-      this.velocityColorRange.max = maxRank;
-
-      // Energy ranks
-      const sortedByEnergy = [...allParticles].sort((a, b) => 
-        a.kineticEnergy() - b.kineticEnergy()
-      );
-      this.energyRanks = new Map();
-      sortedByEnergy.forEach((particle, index) => {
-        this.energyRanks.set(particle.id, index);
-      });
-      this.energyColorRange.min = 0;
-      this.energyColorRange.max = maxRank;
-
-      // Age ranks
-      const sortedByAge = [...allParticles].sort((a, b) => a.age - b.age);
-      this.ageRanks = new Map();
-      sortedByAge.forEach((particle, index) => {
-        this.ageRanks.set(particle.id, index);
-      });
-      this.ageColorRange.min = 0;
-      this.ageColorRange.max = maxRank;
-    }
-    
-    // Track which entities are still active
-    const activeIds = new Set<string>();
-
-    // Use instanced rendering if enabled
-    if (this.instancedRenderingConfig.enabled && this.particleInstancedMesh) {
+    if (instanced) {
       this.updateInstancedMeshes(entities);
-      
-      // Mark all entities as active
-      for (const entity of entities) {
-        activeIds.add(entity.id);
-        if (entity instanceof Conglomerate) {
-          for (const particle of entity.particles) {
-            activeIds.add(particle.id);
-          }
-        }
-        
-        // Update velocity vectors if enabled
-        if (this.config.showVelocityVectors) {
-          this.updateVelocityArrow(entity);
-        }
-      }
+      this.removeParticleMeshes(null);
     } else {
-      // Use individual mesh rendering
+      if (this.particleInstancedMesh) {
+        this.particleInstancedMesh.visible = false;
+      }
+      const activeIds = new Set<string>();
       for (const entity of entities) {
         if (entity instanceof Particle) {
           this.updateParticle(entity);
           activeIds.add(entity.id);
-          
-          // Update velocity vector if enabled
-          if (this.config.showVelocityVectors) {
-            this.updateVelocityArrow(entity);
-          }
         } else if (entity instanceof Conglomerate) {
           this.updateConglomerate(entity);
           activeIds.add(entity.id);
@@ -314,32 +282,22 @@ export class Renderer {
           for (const particle of entity.particles) {
             activeIds.add(particle.id);
           }
-          
-          // Update velocity vector for conglomerate if enabled
-          if (this.config.showVelocityVectors) {
-            this.updateVelocityArrow(entity);
-          }
         }
       }
+      // Remove meshes for entities that no longer exist
+      this.removeParticleMeshes(activeIds);
     }
 
-    // Remove meshes for entities that no longer exist
-    for (const [id, mesh] of Array.from(this.particleMeshes.entries())) {
-      if (!activeIds.has(id)) {
-        this.scene.remove(mesh);
-        mesh.geometry.dispose();
-        (mesh.material as THREE.Material).dispose();
-        this.particleMeshes.delete(id);
+    // Velocity arrows (one per entity)
+    if (this.config.showVelocityVectors) {
+      const arrowIds = new Set<string>();
+      for (const entity of entities) {
+        this.updateVelocityArrow(entity);
+        arrowIds.add(entity.id);
       }
-    }
-
-    // Remove velocity arrows for entities that no longer exist or if disabled
-    for (const [id, arrow] of Array.from(this.velocityArrows.entries())) {
-      if (!activeIds.has(id) || !this.config.showVelocityVectors) {
-        this.scene.remove(arrow);
-        arrow.dispose();
-        this.velocityArrows.delete(id);
-      }
+      this.removeVelocityArrows(arrowIds);
+    } else if (this.velocityArrows.size > 0) {
+      this.removeVelocityArrows(null);
     }
 
     // Update sparks (energy dissipation visualization)
@@ -349,6 +307,77 @@ export class Renderer {
     this.renderer.render(this.scene, this.camera);
   }
 
+  /**
+   * Remove the meshes of particles that are not in `activeIds` (all of them if null)
+   */
+  private removeParticleMeshes(activeIds: Set<string> | null): void {
+    if (this.particleMeshes.size === 0) return;
+    for (const [id, mesh] of Array.from(this.particleMeshes.entries())) {
+      if (activeIds === null || !activeIds.has(id)) {
+        this.scene.remove(mesh);
+        mesh.geometry.dispose();
+        (mesh.material as THREE.Material).dispose();
+        this.particleMeshes.delete(id);
+      }
+    }
+  }
+
+  /**
+   * Remove velocity arrows of entities that are not in `activeIds` (all of them if null)
+   */
+  private removeVelocityArrows(activeIds: Set<string> | null): void {
+    for (const [id, arrow] of Array.from(this.velocityArrows.entries())) {
+      if (activeIds === null || !activeIds.has(id)) {
+        this.scene.remove(arrow);
+        arrow.dispose();
+        this.velocityArrows.delete(id);
+      }
+    }
+  }
+
+  /**
+   * Rank all particles by the value of the active color mode (0 = lowest).
+   * Only the active mode is ranked, with one sort over precomputed keys.
+   * @param particles - All particles in render order
+   * @param fillMap - Also fill rankById (needed by getColor on the per-mesh path)
+   */
+  private computeRanks(particles: Particle[], fillMap: boolean): void {
+    const n = particles.length;
+    this.rankCount = 0;
+    if (fillMap) this.rankById.clear();
+    if (n === 0) return;
+
+    if (this.rankSlots.length < n) {
+      const capacity = Math.ceil(n * 1.25);
+      this.rankSlots = new Float64Array(capacity);
+      this.rankKeys = new Float64Array(capacity);
+    }
+    const keys = this.rankKeys;
+    const ranks = this.rankSlots;
+    const mode = this.config.colorMode;
+    for (let i = 0; i < n; i++) {
+      const p = particles[i];
+      keys[i] =
+        mode === 'mass' ? p.mass :
+        mode === 'velocity' ? p.velocity.magnitude() :
+        mode === 'energy' ? p.kineticEnergy() :
+        mode === 'age' ? p.age : 0;
+    }
+    if (mode === 'mass' || mode === 'velocity' || mode === 'energy' || mode === 'age') {
+      const order = this.rankOrder;
+      order.length = n;
+      for (let i = 0; i < n; i++) order[i] = i;
+      order.sort((a, b) => keys[a] - keys[b]); // stable: equal keys keep their order
+      for (let rank = 0; rank < n; rank++) ranks[order[rank]] = rank;
+    } else {
+      ranks.fill(0, 0, n);
+    }
+    this.rankCount = n;
+    this.maxRank = Math.max(n - 1, 1);
+    if (fillMap) {
+      for (let i = 0; i < n; i++) this.rankById.set(particles[i].id, ranks[i]);
+    }
+  }
   /**
    * Update or create mesh for a particle
    * @param particle - Particle to render
@@ -488,56 +517,100 @@ export class Renderer {
   }
 
   /**
-   * Update instanced meshes for all entities
+   * Update the instanced mesh for all entities: one instance per particle, whether it
+   * is free or part of a conglomerate.
    * Validates: Requirements 3.2, 3.3, 3.4
    * @param entities - Array of particles and conglomerates to render
    */
   private updateInstancedMeshes(entities: (Particle | Conglomerate)[]): void {
-    if (!this.particleInstancedMesh) {
+    let mesh = this.particleInstancedMesh;
+    if (!mesh) {
       return;
     }
-
-    const particles = entities.filter(e => e instanceof Particle) as Particle[];
-    const conglomerates = entities.filter(e => !(e instanceof Particle)) as Conglomerate[];
-    
+    let total = 0;
+    for (const entity of entities) {
+      total += entity instanceof Particle ? 1 : entity.particles.length;
+    }
     // Check if we need to resize
-    if (particles.length > this.instancedRenderingConfig.maxInstances) {
-      this.resizeInstancedMesh(Math.ceil(particles.length * 1.2));
+    if (total > this.instancedRenderingConfig.maxInstances) {
+      this.resizeInstancedMesh(Math.ceil(total * 1.2));
+      mesh = this.particleInstancedMesh!;
     }
-    
-    // Update instance matrices and colors in batch
-    const matrix = new THREE.Matrix4();
-    
-    for (let i = 0; i < particles.length; i++) {
-      const particle = particles[i];
-      
-      // Set position and scale
-      matrix.makeScale(particle.radius, particle.radius, particle.radius);
-      matrix.setPosition(particle.position.x, particle.position.y, particle.position.z);
-      
-      // Update instance matrix
-      this.particleInstancedMesh.setMatrixAt(i, matrix);
-      
-      // Update instance color
-      const particleColor = this.getColor(particle);
-      this.particleInstancedMesh.setColorAt(i, particleColor);
+    mesh.visible = true;
+
+    // Write matrices (uniform scale = radius, translation = position) and colors
+    // straight into the attribute arrays
+    const matrices = mesh.instanceMatrix.array as Float32Array;
+    const colors = mesh.instanceColor!.array as Float32Array;
+    const ranksValid = this.rankCount === total;
+    const maxRank = this.maxRank;
+    const color = this.colorScratch;
+    let slot = 0;
+    for (const entity of entities) {
+      if (entity instanceof Particle) {
+        const rank = ranksValid ? this.rankSlots[slot] : 0;
+        this.valueToColorInto(Math.max(0, Math.min(1, rank / maxRank)), color);
+        this.writeInstance(matrices, colors, slot, entity, color.r, color.g, color.b);
+        slot++;
+      } else {
+        for (const particle of entity.particles) {
+          const hex = particle.frozenColor;
+          if (hex !== null) {
+            this.writeInstance(
+              matrices, colors, slot, particle,
+              SRGB_TO_LINEAR[(hex >> 16) & 255], SRGB_TO_LINEAR[(hex >> 8) & 255], SRGB_TO_LINEAR[hex & 255]
+            );
+          } else {
+            // Freeze the color when the particle joins a conglomerate
+            const rank = ranksValid ? this.rankSlots[slot] : 0;
+            this.valueToColorInto(Math.max(0, Math.min(1, rank / maxRank)), color);
+            particle.frozenColor = color.getHex();
+            this.writeInstance(matrices, colors, slot, particle, color.r, color.g, color.b);
+          }
+          slot++;
+        }
+      }
     }
-    
-    // Mark for update
-    this.particleInstancedMesh.instanceMatrix.needsUpdate = true;
-    if (this.particleInstancedMesh.instanceColor) {
-      this.particleInstancedMesh.instanceColor.needsUpdate = true;
-    }
-    
-    // Set visible instance count
-    this.particleInstancedMesh.count = particles.length;
-    
-    // Render conglomerates separately (they have complex structure)
-    for (const conglomerate of conglomerates) {
-      this.updateConglomerate(conglomerate);
-    }
+
+    // Mark for update and set the visible instance count
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor!.needsUpdate = true;
+    mesh.count = total;
   }
 
+  /** Write the matrix (scale r, translate to position) and color of one instance */
+  private writeInstance(
+    matrices: Float32Array,
+    colors: Float32Array,
+    slot: number,
+    particle: Particle,
+    r: number,
+    g: number,
+    b: number
+  ): void {
+    const m = slot * 16;
+    const radius = particle.radius;
+    matrices[m] = radius;
+    matrices[m + 1] = 0;
+    matrices[m + 2] = 0;
+    matrices[m + 3] = 0;
+    matrices[m + 4] = 0;
+    matrices[m + 5] = radius;
+    matrices[m + 6] = 0;
+    matrices[m + 7] = 0;
+    matrices[m + 8] = 0;
+    matrices[m + 9] = 0;
+    matrices[m + 10] = radius;
+    matrices[m + 11] = 0;
+    matrices[m + 12] = particle.position.x;
+    matrices[m + 13] = particle.position.y;
+    matrices[m + 14] = particle.position.z;
+    matrices[m + 15] = 1;
+    const c = slot * 3;
+    colors[c] = r;
+    colors[c + 1] = g;
+    colors[c + 2] = b;
+  }
   /**
    * Resize instanced mesh to accommodate more particles
    * Validates: Requirement 3.5
@@ -545,86 +618,31 @@ export class Renderer {
    */
   private resizeInstancedMesh(newCapacity: number): void {
     if (!this.particleInstancedMesh) return;
-    
     console.log(`Resizing instanced mesh: ${this.instancedRenderingConfig.maxInstances} -> ${newCapacity}`);
-    
-    // Remove old mesh
+
+    // Remove old mesh (its geometry and material are replaced by new ones)
     this.scene.remove(this.particleInstancedMesh);
+    this.particleInstancedMesh.geometry.dispose();
+    (this.particleInstancedMesh.material as THREE.Material).dispose();
     this.particleInstancedMesh.dispose();
-    
-    // Create new mesh with larger capacity
-    const geometry = new THREE.SphereGeometry(1, 16, 16);
-    const material = new THREE.MeshPhongMaterial({
-      shininess: 100,
-      specular: 0x444444
-    });
-    
-    this.particleInstancedMesh = new THREE.InstancedMesh(
-      geometry,
-      material,
-      newCapacity
-    );
-    
+
+    this.particleInstancedMesh = this.createInstancedMesh(newCapacity);
     this.scene.add(this.particleInstancedMesh);
     this.instancedRenderingConfig.maxInstances = newCapacity;
   }
-
   /**
    * Get the color for an entity based on the current color mode
-   * Uses rank-based distribution for all modes to ensure full spectrum usage
+   * Uses rank-based distribution for all modes to ensure full spectrum usage.
+   * Ranks come from the last render() on the one-mesh-per-particle path.
    * @param entity - Particle or Conglomerate
    * @returns THREE.Color object
    */
   private getColor(entity: Particle | Conglomerate): THREE.Color {
-    let value: number;
-    let min: number;
-    let max: number;
-
-    // For all modes, use rank instead of actual value for full spectrum distribution
-    const entityId = entity instanceof Particle ? entity.id : entity.id;
-
-    switch (this.config.colorMode) {
-      case 'mass':
-        const massRank = this.massRanks.get(entityId);
-        value = massRank !== undefined ? massRank : 0;
-        min = this.massColorRange.min;
-        max = this.massColorRange.max;
-        break;
-
-      case 'velocity':
-        const velocityRank = this.velocityRanks.get(entityId);
-        value = velocityRank !== undefined ? velocityRank : 0;
-        min = this.velocityColorRange.min;
-        max = this.velocityColorRange.max;
-        break;
-
-      case 'energy':
-        const energyRank = this.energyRanks.get(entityId);
-        value = energyRank !== undefined ? energyRank : 0;
-        min = this.energyColorRange.min;
-        max = this.energyColorRange.max;
-        break;
-
-      case 'age':
-        const ageRank = this.ageRanks.get(entityId);
-        value = ageRank !== undefined ? ageRank : 0;
-        min = this.ageColorRange.min;
-        max = this.ageColorRange.max;
-        break;
-
-      default:
-        value = 0;
-        min = 0;
-        max = 1;
-    }
-
-    // Normalize value to [0, 1]
-    const normalized = Math.max(0, Math.min(1, (value - min) / (max - min)));
-
+    const rank = this.rankById.get(entity.id) ?? 0;
+    const normalized = Math.max(0, Math.min(1, rank / this.maxRank));
     // Map to color gradient: blue (cold) -> green -> yellow -> red (hot)
     return this.valueToColor(normalized);
   }
-
   /**
    * Convert a normalized value [0, 1] to a color
    * Uses a vibrant rainbow gradient: purple -> blue -> cyan -> green -> yellow -> orange -> red
@@ -632,11 +650,16 @@ export class Renderer {
    * @returns THREE.Color object
    */
   private valueToColor(value: number): THREE.Color {
+    return this.valueToColorInto(value, new THREE.Color());
+  }
+
+  /**
+   * Same as valueToColor, writing into an existing color (no allocation)
+   */
+  private valueToColorInto(value: number, out: THREE.Color): THREE.Color {
     // Clamp value to [0, 1]
     value = Math.max(0, Math.min(1, value));
-
     let r: number, g: number, b: number;
-
     if (value < 0.16) {
       // Purple to Blue
       const t = value / 0.16;
@@ -674,10 +697,8 @@ export class Renderer {
       g = 0.5 - t * 0.5;
       b = 0;
     }
-
-    return new THREE.Color(r, g, b);
+    return out.setRGB(r, g, b);
   }
-
   /**
    * Set the color mode for rendering
    * @param mode - Color mode to use
@@ -733,10 +754,12 @@ export class Renderer {
    */
   setInstancedRendering(enabled: boolean): void {
     this.instancedRenderingConfig.enabled = enabled;
-    
     if (enabled && !this.particleInstancedMesh) {
       // Initialize instanced rendering if not already done
       this.initializeInstancedRendering(this.instancedRenderingConfig);
+    }
+    if (this.particleInstancedMesh) {
+      this.particleInstancedMesh.visible = enabled;
     }
   }
 
