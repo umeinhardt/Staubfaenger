@@ -264,35 +264,26 @@ export class Conglomerate {
 
   /**
    * Apply a torque to the conglomerate in 3D
-   * Uses rotational dynamics with inertia tensor
-   * Note: This is a simplified approach; full 3D rigid body dynamics would require
-   * solving Euler's equations with the inertia tensor in body coordinates
+   * Angular acceleration is I⁻¹ * τ with the full inertia tensor, so a body that
+   * is easier to spin about one axis than another responds accordingly.
    * @param torque - Torque vector to apply
    * @param deltaTime - Time step duration
    */
   applyTorque(torque: Vector3D, deltaTime: number): void {
-    // For simplicity, we use a scalar moment of inertia approximation
-    // Full implementation would require solving I * α = τ with the tensor
-    const I = this.calculateMomentOfInertiaTensor();
-    
-    // Calculate trace of inertia tensor as scalar approximation
-    const scalarI = (I[0][0] + I[1][1] + I[2][2]) / 3;
-    
-    if (scalarI === 0) {
-      return; // Avoid division by zero for point-like conglomerates
-    }
+    this.applyAngularImpulse(torque.multiply(deltaTime));
+  }
 
-    // Calculate angular acceleration: α = τ / I (simplified)
-    const angularAcceleration = torque.divide(scalarI);
-    
-    // Update angular velocity: ω = ω + α * dt
-    this.angularVelocity = this.angularVelocity.add(angularAcceleration.multiply(deltaTime));
+  /**
+   * Change the angular velocity by an angular impulse ΔL: Δω = I⁻¹ * ΔL
+   */
+  applyAngularImpulse(angularImpulse: Vector3D): void {
+    this.angularVelocity = this.angularVelocity.add(this.solveAngularVelocity(angularImpulse));
   }
 
   /**
    * Update the conglomerate's position and rotation in 3D
    * Maintains fixed shape by using stored relative positions and quaternion rotation
-   * Applies angular damping to prevent excessive rotation
+   * Rotation is not damped or capped, so angular momentum is conserved
    * @param deltaTime - Time step duration
    */
   update(deltaTime: number): void {
@@ -302,24 +293,14 @@ export class Conglomerate {
     // Update age
     this.age += deltaTime;
 
-    // Apply angular damping to prevent excessive rotation
-    // Damping factor: 0.99 means 1% loss per frame (very gentle)
-    const angularDamping = 0.99;
-    this.angularVelocity = this.angularVelocity.multiply(Math.pow(angularDamping, deltaTime * 60));
-    
-    // Cap maximum angular velocity to prevent extreme spinning
-    const maxAngularSpeed = 5.0; // radians per second
     const angularSpeed = this.angularVelocity.magnitude();
-    if (angularSpeed > maxAngularSpeed) {
-      this.angularVelocity = this.angularVelocity.normalize().multiply(maxAngularSpeed);
-    }
 
     // Apply rotation if there's angular velocity
     if (angularSpeed > 1e-10) {
       // Create quaternion for incremental rotation
       const deltaRotation = Quaternion.fromAxisAngle(
         this.angularVelocity.normalize(),
-        Math.min(angularSpeed, maxAngularSpeed) * deltaTime
+        angularSpeed * deltaTime
       );
       
       // Update orientation: new_orientation = delta_rotation * current_orientation

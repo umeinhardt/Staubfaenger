@@ -91,9 +91,8 @@ describe('Conglomerate 3D Edge Cases', () => {
       expect(finalDist1).toBeCloseTo(initialDist1, 5);
       expect(finalDist2).toBeCloseTo(initialDist2, 5);
 
-      // update() applies angular damping (0.99 per 1/60 s), so the angle turned in
-      // 1 s is omega * 0.99^60 and not a full 90 degrees.
-      const angle = (Math.PI / 2) * Math.pow(0.99, 60);
+      // No damping: omega * 1 s = 90 degrees
+      const angle = Math.PI / 2;
       const relPos1 = conglomerate.particles[0].position.subtract(conglomerate.centerOfMass);
       expect(relPos1.x).toBeCloseTo(Math.cos(angle), 5);
       expect(relPos1.y).toBeCloseTo(Math.sin(angle), 5);

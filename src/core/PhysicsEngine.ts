@@ -385,15 +385,8 @@ export class PhysicsEngine {
       const r = point.subtract(entity.centerOfMass);
       const angularImpulse = r.cross(impulse);
       
-      // Calculate change in angular velocity: Δω = I^-1 * ΔL
-      // Simplified: use scalar moment of inertia
-      const I = entity.calculateMomentOfInertiaTensor();
-      const scalarI = (I[0][0] + I[1][1] + I[2][2]) / 3;
-      
-      if (scalarI > 1e-10) {
-        const deltaOmega = angularImpulse.divide(scalarI);
-        entity.angularVelocity = entity.angularVelocity.add(deltaOmega);
-      }
+      // Change in angular velocity: Δω = I⁻¹ * ΔL (full inertia tensor)
+      entity.applyAngularImpulse(angularImpulse);
     }
   }
 
