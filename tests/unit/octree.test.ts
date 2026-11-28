@@ -120,3 +120,14 @@ describe('One gravity law everywhere', () => {
     }
   });
 });
+
+describe('BarnesHutPhysicsEngine threshold', () => {
+  it('uses the exact sum below the threshold and the tree from it on', async () => {
+    const { BarnesHutPhysicsEngine } = await import('../../src/core/BarnesHutPhysicsEngine');
+    const engine = new BarnesHutPhysicsEngine(new NewtonianGravity(G, EPS), 0);
+    expect(engine.getBarnesHutThreshold()).toBe(250);
+    const stats = (n: number) => engine.getBarnesHutStats(pseudoRandomParticles(n)).usingBarnesHut;
+    expect(stats(249)).toBe(false);
+    expect(stats(250)).toBe(true);
+  });
+});

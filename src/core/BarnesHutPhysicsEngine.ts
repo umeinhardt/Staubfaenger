@@ -17,7 +17,10 @@ import { Octree, AABB } from './Octree';
  */
 export class BarnesHutPhysicsEngine extends LODPhysicsEngine {
   private useBarnesHut: boolean = true;
-  private barnesHutThreshold: number = 100; // Use Barnes-Hut only if more than 100 entities
+  // Barnes-Hut is approximate and has a tree to build, so below ~250 entities the exact
+  // O(N^2) sum is both faster and more accurate (measured in benchmarks/gravity.bench.ts:
+  // equal at 250, 20 % faster at 400, 30 % faster at 500; same for spread and clumped scenes)
+  private barnesHutThreshold: number = 250;
   private theta: number = 0.5; // Opening angle parameter (smaller = more accurate, slower)
   private boundaryPadding: number = 100; // Padding around entities for octree bounds
 
