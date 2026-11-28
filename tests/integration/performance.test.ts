@@ -1,9 +1,10 @@
 /**
- * Performance integration tests
- * Tests simulation performance with many particles
+ * Load integration tests
+ * Run the simulation with many particles and check that it stays consistent.
+ * Wall-clock time is not asserted here (flaky under load): see benchmarks/ and `npm run bench`.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { ParticleManager, ParticleSpawnConfig } from '../../src/core/ParticleManager';
 import { Boundary } from '../../src/core/Boundary';
 import { Vector3D } from '../../src/core/Vector3D';
@@ -70,7 +71,14 @@ describe('Performance Integration Tests', () => {
     );
   });
 
-  it('should handle 50 particles efficiently', () => {
+  afterEach(() => {
+    // Whatever a test did, the state must stay finite
+    for (const entity of particleManager.getAllEntities()) {
+      const p = 'position' in entity ? entity.position : entity.centerOfMass;
+      expect(Number.isFinite(p.x + p.y + p.z)).toBe(true);
+    }
+  });
+  it('should run 10 simulation steps with 50 particles', async () => {
     // Spawn 50 particles
     for (let i = 0; i < 50; i++) {
       particleManager.spawnParticle();
@@ -78,24 +86,19 @@ describe('Performance Integration Tests', () => {
 
     expect(particleManager.getEntityCount()).toBe(50);
 
-    const startTime = performance.now();
 
     // Run 10 simulation steps
     const entities = particleManager.getAllEntities();
     for (let i = 0; i < 10; i++) {
       physicsEngine.applyGravity(entities, 0.016);
       particleManager.update(0.016);
-      collisionDetector.detectCollisions(entities);
+      await collisionDetector.detectCollisions(entities);
     }
 
-    const endTime = performance.now();
-    const duration = endTime - startTime;
 
-    // Should complete in reasonable time (< 100ms for 10 steps)
-    expect(duration).toBeLessThan(100);
   });
 
-  it('should handle 100 particles', () => {
+  it('should handle 100 particles', async () => {
     // Spawn 100 particles
     for (let i = 0; i < 100; i++) {
       particleManager.spawnParticle();
@@ -103,24 +106,19 @@ describe('Performance Integration Tests', () => {
 
     expect(particleManager.getEntityCount()).toBe(100);
 
-    const startTime = performance.now();
 
     // Run 5 simulation steps
     const entities = particleManager.getAllEntities();
     for (let i = 0; i < 5; i++) {
       physicsEngine.applyGravity(entities, 0.016);
       particleManager.update(0.016);
-      collisionDetector.detectCollisions(entities);
+      await collisionDetector.detectCollisions(entities);
     }
 
-    const endTime = performance.now();
-    const duration = endTime - startTime;
 
-    // Should complete in reasonable time (< 200ms for 5 steps)
-    expect(duration).toBeLessThan(200);
   });
 
-  it('should efficiently detect collisions with spatial hashing', () => {
+  it('should detect collisions with spatial hashing', async () => {
     // Spawn many particles
     for (let i = 0; i < 100; i++) {
       particleManager.spawnParticle();
@@ -128,20 +126,15 @@ describe('Performance Integration Tests', () => {
 
     const entities = particleManager.getAllEntities();
 
-    const startTime = performance.now();
 
     // Detect collisions
-    const collisions = collisionDetector.detectCollisions(entities);
+    const collisions = await collisionDetector.detectCollisions(entities);
 
-    const endTime = performance.now();
-    const duration = endTime - startTime;
 
-    // Collision detection should be fast (< 10ms for 100 particles)
-    expect(duration).toBeLessThan(10);
     expect(collisions).toBeDefined();
   });
 
-  it('should render many particles efficiently', () => {
+  it('should render many particles', () => {
     // Spawn many particles
     for (let i = 0; i < 50; i++) {
       particleManager.spawnParticle();
@@ -149,21 +142,16 @@ describe('Performance Integration Tests', () => {
 
     const entities = particleManager.getAllEntities();
 
-    const startTime = performance.now();
 
     // Render 10 frames
     for (let i = 0; i < 10; i++) {
       renderer.render(entities);
     }
 
-    const endTime = performance.now();
-    const duration = endTime - startTime;
 
-    // Rendering should be fast (< 50ms for 10 frames)
-    expect(duration).toBeLessThan(50);
   });
 
-  it('should maintain performance with conglomerates', () => {
+  it('should run simulation steps with conglomerates', async () => {
     // Create particles and form conglomerates
     for (let i = 0; i < 20; i++) {
       const p1 = particleManager.spawnParticle();
@@ -173,24 +161,19 @@ describe('Performance Integration Tests', () => {
 
     expect(particleManager.conglomerates.length).toBe(20);
 
-    const startTime = performance.now();
 
     // Run simulation steps
     const entities = particleManager.getAllEntities();
     for (let i = 0; i < 10; i++) {
       physicsEngine.applyGravity(entities, 0.016);
       particleManager.update(0.016);
-      collisionDetector.detectCollisions(entities);
+      await collisionDetector.detectCollisions(entities);
     }
 
-    const endTime = performance.now();
-    const duration = endTime - startTime;
 
-    // Should handle conglomerates efficiently (< 100ms)
-    expect(duration).toBeLessThan(100);
   });
 
-  it('should scale with accuracy steps', () => {
+  it('should change accuracy steps at runtime', () => {
     // Spawn particles
     for (let i = 0; i < 30; i++) {
       particleManager.spawnParticle();
@@ -198,7 +181,6 @@ describe('Performance Integration Tests', () => {
 
     // Test with 1 accuracy step
     simulationEngine.setAccuracySteps(1);
-    const startTime1 = performance.now();
     
     const entities = particleManager.getAllEntities();
     for (let i = 0; i < 5; i++) {
@@ -206,103 +188,71 @@ describe('Performance Integration Tests', () => {
       particleManager.update(0.016);
     }
     
-    const duration1 = performance.now() - startTime1;
 
     // Test with 5 accuracy steps
     simulationEngine.setAccuracySteps(5);
-    const startTime5 = performance.now();
     
     for (let i = 0; i < 5; i++) {
       physicsEngine.applyGravity(entities, 0.016);
       particleManager.update(0.016);
     }
     
-    const duration5 = performance.now() - startTime5;
 
-    // Higher accuracy should not be excessively slower
-    // Note: Due to timing variations, we just check it's not more than 10x slower
-    expect(duration5).toBeLessThan(duration1 * 10); // Not more than 10x slower
     
     // Verify accuracy steps were set correctly
     expect(simulationEngine.getConfig().accuracySteps).toBe(5);
   });
 
-  it('should handle rapid spawning without performance degradation', () => {
-    const startTime = performance.now();
+  it('should spawn many particles rapidly', () => {
 
     // Rapidly spawn 100 particles
     for (let i = 0; i < 100; i++) {
       particleManager.spawnParticle();
     }
 
-    const endTime = performance.now();
-    const duration = endTime - startTime;
 
-    // Spawning should be fast (< 20ms for 100 particles)
-    expect(duration).toBeLessThan(20);
     expect(particleManager.getEntityCount()).toBe(100);
   });
 
-  it('should handle wrap-around efficiently with many particles', () => {
+  it('should wrap many particles around the boundary', () => {
     // Spawn particles
     for (let i = 0; i < 50; i++) {
       particleManager.spawnParticle();
     }
 
-    const startTime = performance.now();
 
     // Update with wrap-around
     for (let i = 0; i < 10; i++) {
       particleManager.update(0.016);
     }
 
-    const endTime = performance.now();
-    const duration = endTime - startTime;
 
-    // Should handle wrap-around efficiently (< 20ms)
-    expect(duration).toBeLessThan(20);
   });
 
-  it('should maintain frame rate target with moderate load', () => {
+  it('should run a complete frame with moderate load', async () => {
     // Spawn moderate number of particles
     for (let i = 0; i < 30; i++) {
       particleManager.spawnParticle();
     }
 
-    const targetFrameTime = 1000 / 60; // 16.67ms for 60 FPS
     const entities = particleManager.getAllEntities();
 
-    const startTime = performance.now();
 
     // Simulate one frame
     physicsEngine.applyGravity(entities, 0.016);
     particleManager.update(0.016);
-    collisionDetector.detectCollisions(entities);
+    await collisionDetector.detectCollisions(entities);
     renderer.render(entities);
 
-    const endTime = performance.now();
-    const frameTime = endTime - startTime;
 
-    // Should complete within target frame time for 60 FPS
-    expect(frameTime).toBeLessThan(targetFrameTime);
   });
 
-  it('should handle memory efficiently with many entities', () => {
-    const initialMemory = (performance as any).memory?.usedJSHeapSize || 0;
-
-    // Create and destroy many particles
+  it('should release all entities on reset', () => {
     for (let i = 0; i < 100; i++) {
       particleManager.spawnParticle();
     }
-
+    expect(particleManager.getEntityCount()).toBe(100);
     simulationEngine.reset();
-
-    const finalMemory = (performance as any).memory?.usedJSHeapSize || 0;
-
-    // Memory should not grow excessively (if memory API is available)
-    if (initialMemory > 0 && finalMemory > 0) {
-      const memoryGrowth = finalMemory - initialMemory;
-      expect(memoryGrowth).toBeLessThan(10 * 1024 * 1024); // Less than 10MB growth
-    }
+    expect(particleManager.getEntityCount()).toBe(0);
   });
 });
