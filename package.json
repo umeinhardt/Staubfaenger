@@ -1,6 +1,6 @@
 {
   "name": "dust-particle-aggregation",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "3D physics simulation of dust particle aggregation",
   "author": {
     "name": "umeinhardt",

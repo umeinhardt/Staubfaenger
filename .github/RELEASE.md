@@ -16,27 +16,30 @@ Bearbeite `package.json` und `electron-package.json` und erhöhe die Versionsnum
 }
 ```
 
-### 2. Änderungen committen
+### 2. Release-Text in RELEASE_NOTES.md schreiben
+Der Text des GitHub-Releases kommt aus `RELEASE_NOTES.md` im getaggten Commit
+(`body_path` in `.github/workflows/release.yml`). Beschreibe dort, was sich geändert hat.
 
+### 3. Änderungen committen
 ```bash
-git add package.json electron-package.json
-git commit -m "chore: bump version to 1.0.1"
+git add package.json package-lock.json electron-package.json RELEASE_NOTES.md
+git commit -m "chore: release 1.0.1"
 ```
 
-### 3. Git-Tag erstellen
+### 4. Git-Tag erstellen
 
 ```bash
 git tag v1.0.1
 ```
 
-### 4. Tag zu GitHub pushen
+### 5. Tag zu GitHub pushen
 
 ```bash
 git push origin main
 git push origin v1.0.1
 ```
 
-### 5. Automatischer Build
+### 6. Automatischer Build
 
 GitHub Actions wird automatisch:
 - Den Code bauen
