@@ -158,7 +158,7 @@ export class WebGPUPhysicsEngine extends ParallelPhysicsEngine {
 
           // Calculate delta
           let delta = pos_j - pos_i;
-          let distSq = dot(delta, delta) + params.epsilon * params.epsilon;
+          let distSq = dot(delta, delta);
 
           // Skip if too close
           if (distSq < 1e-10) {
@@ -166,9 +166,9 @@ export class WebGPUPhysicsEngine extends ParallelPhysicsEngine {
           }
 
           let dist = sqrt(distSq);
-
-          // F = G * m1 * m2 / r^2
-          let forceMag = params.G * mass_i * mass_j / distSq;
+          // F = G * m1 * m2 / max(r, epsilon)^2 (same as NewtonianGravity)
+          let effective = max(dist, params.epsilon);
+          let forceMag = params.G * mass_i * mass_j / (effective * effective);
 
           // Add force (normalized direction * magnitude)
           force += (delta / dist) * forceMag;

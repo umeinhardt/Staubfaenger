@@ -189,14 +189,15 @@ export class OptimizedWebGPUPhysicsEngine extends ParallelPhysicsEngine {
           let pos_j = positions[j].xyz;
           let mass_j = masses[j];
           let delta = pos_j - pos_i;
-          let distSq = dot(delta, delta) + params.epsilon * params.epsilon;
+          let distSq = dot(delta, delta);
 
           if (distSq < 1e-10) {
             continue;
           }
 
           let dist = sqrt(distSq);
-          let forceMag = params.G * mass_i * mass_j / distSq;
+          let effective = max(dist, params.epsilon);
+          let forceMag = params.G * mass_i * mass_j / (effective * effective);
           force += (delta / dist) * forceMag;
         }
 

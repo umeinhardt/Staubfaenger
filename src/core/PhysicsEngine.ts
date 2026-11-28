@@ -432,11 +432,12 @@ export class PhysicsEngine {
           ? (this.gravityFormula as any).G 
           : 1.0;
         
-        // Avoid division by zero with epsilon
-        const epsilon = 0.01;
-        const effectiveDistance = Math.max(distance, epsilon);
-        
-        totalPotentialEnergy -= G * m1 * m2 / effectiveDistance;
+        // Potential of F = G m1 m2 / max(r, epsilon)^2: -G m1 m2 / r outside epsilon,
+        // linear inside (constant force), continuous at r = epsilon
+        const epsilon = (this.gravityFormula as any).epsilon ?? 0.01;
+        totalPotentialEnergy -= distance >= epsilon
+          ? G * m1 * m2 / distance
+          : G * m1 * m2 * (2 * epsilon - distance) / (epsilon * epsilon);
       }
     }
 

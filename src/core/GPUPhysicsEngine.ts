@@ -115,10 +115,12 @@ export class GPUPhysicsEngine extends PhysicsEngine {
           float mass_j = getMass(j);
           
           vec3 delta = pos_j - pos_i;
-          float distSq = dot(delta, delta) + epsilon * epsilon;
+          float distSq = dot(delta, delta);
+          if (distSq < 1e-10) continue;
           float dist = sqrt(distSq);
+          float effective = max(dist, epsilon);
           
-          float forceMag = G * mass_i * mass_j / distSq;
+          float forceMag = G * mass_i * mass_j / (effective * effective);
           totalForce += forceMag * delta / dist;
         }
         

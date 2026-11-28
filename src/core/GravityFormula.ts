@@ -24,8 +24,8 @@ export interface GravityFormula {
  */
 export class NewtonianGravity implements GravityFormula {
   public readonly name = 'Newtonian';
-  private readonly G: number;
-  private readonly epsilon: number;
+  public readonly G: number;
+  public readonly epsilon: number;
 
   /**
    * Create a Newtonian gravity calculator

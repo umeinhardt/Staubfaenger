@@ -6,6 +6,7 @@
 import { Vector3D } from './Vector3D';
 import { Entity } from './PhysicsEngine';
 import { Particle } from './Particle';
+import { gravityScale } from './GravityKernel';
 
 /**
  * Axis-aligned bounding box in 3D space
@@ -251,28 +252,15 @@ export class Octree {
       return Vector3D.zero();
     }
 
-    // Calculate distance to node's center of mass
+    // Distance to the node's center of mass
     const dx = node.centerOfMass.x - position.x;
     const dy = node.centerOfMass.y - position.y;
     const dz = node.centerOfMass.z - position.z;
-    const distSq = dx * dx + dy * dy + dz * dz + epsilon * epsilon;
-    
-    // Skip if too close (avoid self-interaction)
-    if (distSq < 1e-10) {
-      return Vector3D.zero();
-    }
-
+    const distSq = dx * dx + dy * dy + dz * dz;
     const distance = Math.sqrt(distSq);
-
-    // Barnes-Hut criterion: s/d < theta
-    // s = size of node, d = distance to node
-    // If true, treat node as single body
-    const size = node.getSize();
-    const ratio = size / distance;
-    // A node that contains the entity must never be treated as a single body: its
-    // center of mass includes the entity's own mass.
     if (node.isLeaf && node.extraEntities.length > 0) {
-      // Several bodies share this leaf: sum them individually, skipping the entity itself
+      // Several bodies share this leaf (maximum depth): sum them individually,
+      // skipping the entity itself
       let total = Vector3D.zero();
       for (const other of [node.entity!, ...node.extraEntities]) {
         if (other.id === entityId) continue;
@@ -280,21 +268,18 @@ export class Octree {
       }
       return total;
     }
-    if (node.isLeaf || (ratio < this.theta && !node.contains(position))) {
-      // Treat as single body
+    // Barnes-Hut criterion: s/d < theta treats the node as a single body.
+    // A node that contains the entity is never approximated, because its center of
+    // mass includes the entity's own mass.
+    const approximate =
+      node.isLeaf || (distance > 0 && node.getSize() / distance < this.theta && !node.contains(position));
+    if (approximate) {
       // Skip if this is the same entity
       if (node.entity && node.entity.id === entityId) {
         return Vector3D.zero();
       }
-      // Calculate force: F = G * m1 * m2 / r^2
-      const forceMagnitude = G * mass * node.totalMass / distSq;
-      // Direction: normalized (dx, dy, dz)
-      const invDist = 1.0 / distance;
-      return new Vector3D(
-        dx * invDist * forceMagnitude,
-        dy * invDist * forceMagnitude,
-        dz * invDist * forceMagnitude
-      );
+      const k = gravityScale(G, mass, node.totalMass, distSq, epsilon);
+      return new Vector3D(dx * k, dy * k, dz * k);
     } else {
       // Node is too close - recurse into children
       let totalForce = Vector3D.zero();
@@ -318,14 +303,8 @@ export class Octree {
     const dx = otherPos.x - position.x;
     const dy = otherPos.y - position.y;
     const dz = otherPos.z - position.z;
-    const distSq = dx * dx + dy * dy + dz * dz + epsilon * epsilon;
-    if (distSq < 1e-10) {
-      return Vector3D.zero();
-    }
-    const distance = Math.sqrt(distSq);
-    const forceMagnitude = G * mass * this.getEntityMass(other) / distSq;
-    const invDist = 1.0 / distance;
-    return new Vector3D(dx * invDist * forceMagnitude, dy * invDist * forceMagnitude, dz * invDist * forceMagnitude);
+    const k = gravityScale(G, mass, this.getEntityMass(other), dx * dx + dy * dy + dz * dz, epsilon);
+    return new Vector3D(dx * k, dy * k, dz * k);
   }
 
   /**

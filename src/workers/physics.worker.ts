@@ -3,6 +3,7 @@
  * Runs in separate thread to avoid blocking main thread
  * Supports SharedArrayBuffer for zero-copy data transfer
  */
+import { gravityScale } from '../core/GravityKernel';
 
 // Message types
 interface PhysicsWorkerMessage {
@@ -67,22 +68,11 @@ function computeGravityForces(
       const dy = e2.position.y - e1.position.y;
       const dz = e2.position.z - e1.position.z;
 
-      // Calculate distance squared
-      const distSq = dx * dx + dy * dy + dz * dz + epsilon * epsilon;
-
-      // Skip if too close
-      if (distSq < 1e-10) continue;
-
-      const dist = Math.sqrt(distSq);
-
-      // Calculate force magnitude: F = G * m1 * m2 / r^2
-      const forceMag = G * e1.mass * e2.mass / distSq;
-
-      // Add force components (normalized direction * magnitude)
-      const invDist = 1.0 / dist;
-      fx += dx * invDist * forceMag;
-      fy += dy * invDist * forceMag;
-      fz += dz * invDist * forceMag;
+      // F = G * m1 * m2 / max(r, epsilon)^2 along the line of centers (see GravityKernel)
+      const k = gravityScale(G, e1.mass, e2.mass, dx * dx + dy * dy + dz * dz, epsilon);
+      fx += dx * k;
+      fy += dy * k;
+      fz += dz * k;
     }
 
     results.push({
@@ -132,22 +122,11 @@ function computeGravityShared(
       const dy = y2 - y1;
       const dz = z2 - z1;
 
-      // Calculate distance squared
-      const distSq = dx * dx + dy * dy + dz * dz + epsilon * epsilon;
-
-      // Skip if too close
-      if (distSq < 1e-10) continue;
-
-      const dist = Math.sqrt(distSq);
-
-      // Calculate force magnitude: F = G * m1 * m2 / r^2
-      const forceMag = G * m1 * m2 / distSq;
-
-      // Add force components (normalized direction * magnitude)
-      const invDist = 1.0 / dist;
-      fx += dx * invDist * forceMag;
-      fy += dy * invDist * forceMag;
-      fz += dz * invDist * forceMag;
+      // F = G * m1 * m2 / max(r, epsilon)^2 along the line of centers (see GravityKernel)
+      const k = gravityScale(G, m1, m2, dx * dx + dy * dy + dz * dz, epsilon);
+      fx += dx * k;
+      fy += dy * k;
+      fz += dz * k;
     }
 
     // Write forces to shared buffer
