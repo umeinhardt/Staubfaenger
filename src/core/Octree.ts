@@ -29,6 +29,8 @@ export class OctreeNode {
   
   // Entity stored in this node (only for leaf nodes)
   public entity: Entity | null;
+  // Further entities in a leaf at maximum depth, which cannot be subdivided
+  public extraEntities: Entity[];
   
   // Children nodes (8 octants)
   public children: (OctreeNode | null)[];
@@ -41,6 +43,7 @@ export class OctreeNode {
     this.centerOfMass = Vector3D.zero();
     this.totalMass = 0;
     this.entity = null;
+    this.extraEntities = [];
     this.children = new Array(8).fill(null);
     this.isLeaf = true;
   }
@@ -180,8 +183,10 @@ export class Octree {
         return;
       }
 
-      // If we've reached max depth, don't subdivide further
+      // If we've reached max depth, don't subdivide further. Keep the entity in the
+      // leaf so that it still interacts with the others (and not with itself).
       if (depth >= this.maxDepth) {
+        node.extraEntities.push(entity);
         return;
       }
 
@@ -264,17 +269,25 @@ export class Octree {
     // If true, treat node as single body
     const size = node.getSize();
     const ratio = size / distance;
-
-    if (node.isLeaf || ratio < this.theta) {
+    // A node that contains the entity must never be treated as a single body: its
+    // center of mass includes the entity's own mass.
+    if (node.isLeaf && node.extraEntities.length > 0) {
+      // Several bodies share this leaf: sum them individually, skipping the entity itself
+      let total = Vector3D.zero();
+      for (const other of [node.entity!, ...node.extraEntities]) {
+        if (other.id === entityId) continue;
+        total = total.add(this.pairForce(position, mass, other, G, epsilon));
+      }
+      return total;
+    }
+    if (node.isLeaf || (ratio < this.theta && !node.contains(position))) {
       // Treat as single body
       // Skip if this is the same entity
       if (node.entity && node.entity.id === entityId) {
         return Vector3D.zero();
       }
-
       // Calculate force: F = G * m1 * m2 / r^2
       const forceMagnitude = G * mass * node.totalMass / distSq;
-      
       // Direction: normalized (dx, dy, dz)
       const invDist = 1.0 / distance;
       return new Vector3D(
@@ -295,6 +308,24 @@ export class Octree {
       
       return totalForce;
     }
+  }
+
+  /**
+   * Force on a body at `position` with `mass` from a single other entity
+   */
+  private pairForce(position: Vector3D, mass: number, other: Entity, G: number, epsilon: number): Vector3D {
+    const otherPos = this.getEntityPosition(other);
+    const dx = otherPos.x - position.x;
+    const dy = otherPos.y - position.y;
+    const dz = otherPos.z - position.z;
+    const distSq = dx * dx + dy * dy + dz * dz + epsilon * epsilon;
+    if (distSq < 1e-10) {
+      return Vector3D.zero();
+    }
+    const distance = Math.sqrt(distSq);
+    const forceMagnitude = G * mass * this.getEntityMass(other) / distSq;
+    const invDist = 1.0 / distance;
+    return new Vector3D(dx * invDist * forceMagnitude, dy * invDist * forceMagnitude, dz * invDist * forceMagnitude);
   }
 
   /**
