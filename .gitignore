@@ -26,3 +26,4 @@ npm-debug.log*
 
 benchmarks/results/*
 !benchmarks/results/baseline.json
+!benchmarks/results/browser-baseline.json

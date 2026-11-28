@@ -28,26 +28,27 @@ Rendering. It needs a real GPU and a browser (jsdom only has a mock). Use
 At typical particle counts (< 300) the physics above costs only a few milliseconds per frame,
 so rendering is probably the larger part of a frame; measure it before optimising.
 
-## Measuring rendering in the browser
+## Measuring in a real browser
 
 ```bash
-export PATH=/opt/homebrew/bin:$PATH   # if node is not on your PATH
-npm run dev                           # prints the local URL, e.g. http://localhost:5173
+npm run bench:browser -- --out benchmarks/results/browser-after.json
 ```
 
-Open the URL in Chrome, wait until the simulation runs, open the developer console and run
+Starts the dev server, opens the installed **Google Chrome** (a window opens; keep it in the
+foreground and do not touch it for about 90 seconds), builds a few scenes through the public
+API of the running app and prints, per scene and per rendering mode (one mesh per particle /
+instanced): the median and 95th percentile of `SimulationEngine.update` and `Renderer.render`
+in ms and of the frame interval. The frame limit is switched off, so the frame interval is
+the real cost of a frame. Pass `--vsync` to keep the 60 Hz limit. At the end it records a CPU
+profile of the late state (self time per file and function).
 
-```js
-await runQuickBenchmark()   // about 2 minutes, keep the tab in the foreground
-downloadBenchmarkJSON()     // saves benchmark-results-<date>.json
-```
+`results/browser-baseline.json` is the reference (Apple M4, Chrome, dev server, before any
+optimisation). Numbers from the dev server are slightly slower than a production build, but
+comparable between runs.
 
-It runs 500 / 1000 / 2000 particles in every physics and rendering mode (`individual` = one
-mesh per particle, `instanced` = one draw call) and reports physics ms, render ms and FPS.
-Render ms is the CPU time of `renderer.render()` (submitting the draw calls and the per-frame
-JavaScript); the GPU time shows up in the FPS. For a closer look record a profile in the
-Performance tab of the developer tools while the simulation runs.
+Scenes: empty (display refresh), 300 / 1000 / 2000 free particles, and two late states with
+20 or 60 conglomerates of 50 particles each (+ 100 free particles). In a conglomerate every
+particle is still its own mesh.
 
-Note: the benchmark only creates free particles. The interesting case for rendering is a
-late state with many conglomerates (every particle in a conglomerate is still its own mesh);
-let the simulation run for a few minutes, then profile that state.
+Run-to-run noise of these numbers has not been measured yet: repeat a run before concluding
+anything from a difference below ~10 %.
