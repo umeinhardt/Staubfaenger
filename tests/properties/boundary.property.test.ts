@@ -145,6 +145,43 @@ describe('Boundary Property Tests', () => {
     );
   });
 
+  // Property 27 for positions on edges and corners, where the spawn face is ambiguous
+  it('should give inward-pointing velocity for spawn positions near edges and corners', () => {
+    const edgeBiased = fc.oneof(
+      fc.constantFrom(0, 0.001, 0.005, 0.995, 0.999, 1),
+      fc.double({ min: 0, max: 1, noNaN: true })
+    );
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 5 }),
+        edgeBiased,
+        edgeBiased,
+        fc.double({ min: Math.fround(0.1), max: Math.fround(10), noNaN: true }),
+        (face, u, v, speed) => {
+          const boundary = createBoundary();
+          const lo = boundary.min;
+          const hi = boundary.max;
+          const a = lo.x + u * (hi.x - lo.x);
+          const b = lo.y + v * (hi.y - lo.y);
+          const c = lo.z + v * (hi.z - lo.z);
+          const position = [
+            new Vector3D(lo.x, b, c),
+            new Vector3D(hi.x, b, c),
+            new Vector3D(a, lo.y, c),
+            new Vector3D(a, hi.y, c),
+            new Vector3D(a, b, lo.z),
+            new Vector3D(a, b, hi.z)
+          ][face];
+          const center = new Vector3D(0, 0, 0);
+          const velocity = boundary.getSpawnVelocity(position, speed);
+          expect(velocity.dot(center.subtract(position))).toBeGreaterThan(0);
+          expect(velocity.magnitude()).toBeCloseTo(speed, 5);
+        }
+      ),
+      { numRuns: 300 }
+    );
+  });
+
   // Feature: 3d-particle-simulation, Property 27: Spawned particles have inward velocity
   it('should give spawned particles inward-pointing velocity', () => {
     fc.assert(

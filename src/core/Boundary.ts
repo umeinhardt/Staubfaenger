@@ -134,60 +134,51 @@ export class Boundary {
    * @returns Velocity vector pointing inward from the spawn position
    */
   getSpawnVelocity(position: Vector3D, speed: number): Vector3D {
-    // Determine which face the particle is spawned on
-    const epsilon = 0.01;
-    let inwardNormal: Vector3D;
-    
-    if (Math.abs(position.x - this.min.x) < epsilon) {
-      // -X face: inward normal points in +X direction
-      inwardNormal = new Vector3D(1, 0, 0);
-    } else if (Math.abs(position.x - this.max.x) < epsilon) {
-      // +X face: inward normal points in -X direction
-      inwardNormal = new Vector3D(-1, 0, 0);
-    } else if (Math.abs(position.y - this.min.y) < epsilon) {
-      // -Y face: inward normal points in +Y direction
-      inwardNormal = new Vector3D(0, 1, 0);
-    } else if (Math.abs(position.y - this.max.y) < epsilon) {
-      // +Y face: inward normal points in -Y direction
-      inwardNormal = new Vector3D(0, -1, 0);
-    } else if (Math.abs(position.z - this.min.z) < epsilon) {
-      // -Z face: inward normal points in +Z direction
-      inwardNormal = new Vector3D(0, 0, 1);
-    } else {
-      // +Z face: inward normal points in -Z direction
-      inwardNormal = new Vector3D(0, 0, -1);
+    // Determine which face the particle is spawned on: the nearest one. Matching the
+    // first face within an epsilon picked the wrong face for positions near an edge.
+    const faces: Array<{ distance: number; normal: Vector3D }> = [
+      { distance: Math.abs(position.x - this.min.x), normal: new Vector3D(1, 0, 0) },
+      { distance: Math.abs(position.x - this.max.x), normal: new Vector3D(-1, 0, 0) },
+      { distance: Math.abs(position.y - this.min.y), normal: new Vector3D(0, 1, 0) },
+      { distance: Math.abs(position.y - this.max.y), normal: new Vector3D(0, -1, 0) },
+      { distance: Math.abs(position.z - this.min.z), normal: new Vector3D(0, 0, 1) },
+      { distance: Math.abs(position.z - this.max.z), normal: new Vector3D(0, 0, -1) }
+    ];
+    const inwardNormal = faces.reduce((best, face) => (face.distance < best.distance ? face : best)).normal;
+
+    // Perpendicular vectors to the inward normal
+    const tangent1 = (Math.abs(inwardNormal.x) > 0.5
+      ? new Vector3D(0, 1, 0)
+      : new Vector3D(1, 0, 0)
+    ).cross(inwardNormal).normalize();
+    const tangent2 = inwardNormal.cross(tangent1).normalize();
+
+    // Requirement 6.8 / Property 27: the velocity must point toward the interior,
+    // i.e. have a positive component toward the center of the boundary. A direction
+    // from the inward hemisphere can still point away from the center when it is
+    // mostly tangential, so such directions are rejected.
+    const center = new Vector3D(
+      (this.min.x + this.max.x) / 2,
+      (this.min.y + this.max.y) / 2,
+      (this.min.z + this.max.z) / 2
+    );
+    const toCenter = center.subtract(position);
+
+    let direction = toCenter.normalize();
+    for (let attempt = 0; attempt < 32; attempt++) {
+      // Random direction within the hemisphere pointing inward (spherical coordinates)
+      const theta = Math.random() * 2 * Math.PI; // 0 to 2π
+      const phi = Math.random() * Math.PI / 2; // 0 to π/2
+      const candidate = inwardNormal.multiply(Math.cos(phi))
+        .add(tangent1.multiply(Math.sin(phi) * Math.cos(theta)))
+        .add(tangent2.multiply(Math.sin(phi) * Math.sin(theta)))
+        .normalize();
+      if (candidate.dot(toCenter) > 0) {
+        direction = candidate;
+        break;
+      }
     }
-    
-    // Generate random direction within hemisphere pointing inward
-    // Use spherical coordinates: theta (azimuthal) and phi (polar)
-    const theta = Math.random() * 2 * Math.PI; // 0 to 2π (full circle)
-    const phi = Math.random() * Math.PI / 2; // 0 to π/2 (hemisphere)
-    
-    // Convert spherical to Cartesian (in local coordinate system)
-    const localX = Math.sin(phi) * Math.cos(theta);
-    const localY = Math.sin(phi) * Math.sin(theta);
-    const localZ = Math.cos(phi);
-    
-    // Create two perpendicular vectors to the inward normal
-    let tangent1: Vector3D;
-    let tangent2: Vector3D;
-    
-    if (Math.abs(inwardNormal.x) > 0.5) {
-      // Normal is mostly along X axis
-      tangent1 = new Vector3D(0, 1, 0).cross(inwardNormal).normalize();
-    } else {
-      // Normal is mostly along Y or Z axis
-      tangent1 = new Vector3D(1, 0, 0).cross(inwardNormal).normalize();
-    }
-    tangent2 = inwardNormal.cross(tangent1).normalize();
-    
-    // Transform from local coordinates to world coordinates
-    // direction = localZ * normal + localX * tangent1 + localY * tangent2
-    const direction = inwardNormal.multiply(localZ)
-      .add(tangent1.multiply(localX))
-      .add(tangent2.multiply(localY))
-      .normalize();
-    
+
     // Scale to desired speed
     return direction.multiply(speed);
   }
