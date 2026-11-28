@@ -53,3 +53,25 @@ particle is still its own mesh.
 Run-to-run noise (two runs, same machine): medians of 1 ms and more differ by at most ~3 %;
 smaller values are limited by the timer resolution (0.1 ms), so differences below ~10 % are not
 meaningful there.
+
+## Reading the browser numbers
+
+`render` is the time `Renderer.render()` takes on the CPU thread. When frames are limited by the
+GPU (frame time about 2 ms on the M4 in the late states), most of it is the browser waiting
+inside `bufferSubData` until the GPU is ready; the CPU profile shows that. In that case the
+frame time is the GPU's, and CPU optimisations do not change it. With the normal 60 Hz limit
+(16.7 ms) such frames leave plenty of room.
+
+## Results so far (Apple M4, Chrome, frame limit off, median frame time)
+
+| Scene | before any optimisation | after renderer + physics work |
+|---|---|---|
+| 300 free particles | 2.1 ms | 1.8 ms |
+| 1000 free particles | 10.5 ms (95 fps) | 1.8 ms (556 fps) |
+| 2000 free particles | 25.4 ms (39 fps) | 8.7 ms (115 fps) |
+| 100 free + 20 conglomerates x 50 | 2.1 ms | 2.3 ms (GPU limit) |
+| 100 free + 60 conglomerates x 50 | 7.7 ms (130 fps) | 2.2 ms (455 fps) |
+
+Node benchmarks (`results/baseline.json` against the current code): gravity direct N=1000
+26.3 -> 4.7 ms, Barnes-Hut N=2000 29.9 -> 13.8 ms, collision detection N=1000 0.44 -> 0.037 ms
+(dense clump 2.15 -> 0.063 ms), `SimulationEngine.update` with 300 particles 2.36 -> 0.43 ms.
