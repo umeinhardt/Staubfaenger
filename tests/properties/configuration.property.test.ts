@@ -8,6 +8,8 @@ import { Renderer, RenderConfig } from '../../src/core/Renderer';
 import { NewtonianGravity } from '../../src/core/GravityFormula';
 import { Boundary } from '../../src/core/Boundary';
 import { Vector3D } from '../../src/core/Vector3D';
+import { Camera } from '../../src/core/Camera';
+import { installWebGLMock } from '../helpers/webgl-mock';
 import { JSDOM } from 'jsdom';
 
 // Feature: dust-particle-aggregation, Property 11: Konfigurationsänderungen wirken sofort
@@ -22,27 +24,10 @@ describe('Property 11: Konfigurationsänderungen wirken sofort', () => {
     global.document = dom.window.document as any;
     global.HTMLCanvasElement = dom.window.HTMLCanvasElement as any;
     
-    // Mock canvas context
-    const mockContext = {
-      fillStyle: '',
-      strokeStyle: '',
-      lineWidth: 0,
-      fillRect: () => {},
-      beginPath: () => {},
-      arc: () => {},
-      fill: () => {},
-      stroke: () => {},
-      moveTo: () => {},
-      lineTo: () => {},
-    };
-    
-    HTMLCanvasElement.prototype.getContext = function() {
-      return mockContext as any;
-    };
-    
     canvas = dom.window.document.getElementById('testCanvas') as any;
     canvas.width = 800;
     canvas.height = 600;
+    installWebGLMock(canvas);
   });
 
   const createTestSetup = () => {
@@ -78,6 +63,7 @@ describe('Property 11: Konfigurationsänderungen wirken sofort', () => {
       collisionDetector,
       physicsEngine,
       renderer,
+      new Camera(canvas, bounds),
       simConfig
     );
 
