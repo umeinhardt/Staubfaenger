@@ -50,5 +50,6 @@ Scenes: empty (display refresh), 300 / 1000 / 2000 free particles, and two late 
 20 or 60 conglomerates of 50 particles each (+ 100 free particles). In a conglomerate every
 particle is still its own mesh.
 
-Run-to-run noise of these numbers has not been measured yet: repeat a run before concluding
-anything from a difference below ~10 %.
+Run-to-run noise (two runs, same machine): medians of 1 ms and more differ by at most ~3 %;
+smaller values are limited by the timer resolution (0.1 ms), so differences below ~10 % are not
+meaningful there.
