@@ -1,4 +1,5 @@
 import { Vector3D } from './Vector3D';
+import { gravityScale } from './GravityKernel';
 import { Particle } from './Particle';
 import { Conglomerate } from './Conglomerate';
 import { GravityFormula, NewtonianGravity } from './GravityFormula';
@@ -140,7 +141,12 @@ export class PhysicsEngine {
    * @param deltaTime - Time step duration
    */
   applyGravity(entities: Entity[], deltaTime: number): void {
-    // Apply gravitational force between each pair of entities
+    const formula = this.gravityFormula;
+    if (formula instanceof NewtonianGravity) {
+      this.applyNewtonianGravity(entities, deltaTime, formula.G, formula.epsilon);
+      return;
+    }
+    // Any other formula: apply gravitational force between each pair of entities
     for (let i = 0; i < entities.length; i++) {
       for (let j = i + 1; j < entities.length; j++) {
         const e1 = entities[i];
@@ -154,6 +160,68 @@ export class PhysicsEngine {
 
         // Apply equal and opposite force to e2 (Newton's third law)
         this.applyForce(e2, force.multiply(-1), deltaTime);
+      }
+    }
+  }
+
+  // Scratch space for applyNewtonianGravity: x, y, z, mass, then the force sums fx, fy, fz
+  private gravityScratch = new Float64Array(0);
+
+  /**
+   * Pairwise gravity for NewtonianGravity, computed on flat arrays: the force sums of all
+   * entities are accumulated first and applied once per entity. The object based loop
+   * created about six vectors per pair. Same law as GravityFormula.calculate (see
+   * GravityKernel); a pair is evaluated once and applied to both entities (Newton's third law).
+   */
+  private applyNewtonianGravity(entities: Entity[], deltaTime: number, G: number, epsilon: number): void {
+    const n = entities.length;
+    if (n < 2) return;
+    if (this.gravityScratch.length < 7 * n) {
+      this.gravityScratch = new Float64Array(7 * Math.ceil(n * 1.25));
+    }
+    const s = this.gravityScratch;
+    const X = 0, Y = n, Z = 2 * n, M = 3 * n, FX = 4 * n, FY = 5 * n, FZ = 6 * n;
+    for (let i = 0; i < n; i++) {
+      const position = this.getPosition(entities[i]);
+      s[X + i] = position.x;
+      s[Y + i] = position.y;
+      s[Z + i] = position.z;
+      s[M + i] = this.getMass(entities[i]);
+    }
+    s.fill(0, FX, FX + 3 * n);
+
+    for (let i = 0; i < n; i++) {
+      const xi = s[X + i];
+      const yi = s[Y + i];
+      const zi = s[Z + i];
+      const mi = s[M + i];
+      let fx = 0;
+      let fy = 0;
+      let fz = 0;
+      for (let j = i + 1; j < n; j++) {
+        const dx = s[X + j] - xi;
+        const dy = s[Y + j] - yi;
+        const dz = s[Z + j] - zi;
+        const k = gravityScale(G, mi, s[M + j], dx * dx + dy * dy + dz * dz, epsilon);
+        if (k === 0) continue;
+        fx += dx * k;
+        fy += dy * k;
+        fz += dz * k;
+        s[FX + j] -= dx * k;
+        s[FY + j] -= dy * k;
+        s[FZ + j] -= dz * k;
+      }
+      s[FX + i] += fx;
+      s[FY + i] += fy;
+      s[FZ + i] += fz;
+    }
+
+    for (let i = 0; i < n; i++) {
+      const fx = s[FX + i];
+      const fy = s[FY + i];
+      const fz = s[FZ + i];
+      if (fx !== 0 || fy !== 0 || fz !== 0) {
+        this.applyForce(entities[i], new Vector3D(fx, fy, fz), deltaTime);
       }
     }
   }

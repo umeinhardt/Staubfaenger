@@ -17,10 +17,11 @@ import { Octree, AABB } from './Octree';
  */
 export class BarnesHutPhysicsEngine extends LODPhysicsEngine {
   private useBarnesHut: boolean = true;
-  // Barnes-Hut is approximate and has a tree to build, so below ~250 entities the exact
-  // O(N^2) sum is both faster and more accurate (measured in benchmarks/gravity.bench.ts:
-  // equal at 250, 20 % faster at 400, 30 % faster at 500; same for spread and clumped scenes)
-  private barnesHutThreshold: number = 250;
+  // Barnes-Hut is approximate, so below the point where it gets faster the exact O(N^2) sum is
+  // the better choice. Measured in benchmarks/gravity.bench.ts (spread and clumped scenes alike):
+  // the exact sum is faster up to ~1500 entities (1000: 4.6 ms against 5.1 ms), Barnes-Hut wins
+  // from there (2000: 13.7 ms against 18.8 ms).
+  private barnesHutThreshold: number = 1500;
   private theta: number = 0.5; // Opening angle parameter (smaller = more accurate, slower)
   private boundaryPadding: number = 100; // Padding around entities for octree bounds
 
@@ -108,7 +109,7 @@ export class BarnesHutPhysicsEngine extends LODPhysicsEngine {
     // Create octree
     const octree = new Octree(bounds, 20, this.theta);
     
-    // Insert all entities into octree
+    // Insert all entities into octree (the index of an entity in the tree is its index here)
     for (const entity of entities) {
       octree.insert(entity);
     }
@@ -118,9 +119,10 @@ export class BarnesHutPhysicsEngine extends LODPhysicsEngine {
     const epsilon = (this.gravityFormula as any).epsilon || 0.01;
     
     // Calculate forces for each entity using Barnes-Hut
-    for (const entity of entities) {
-      const force = octree.calculateForce(entity, G, epsilon);
-      this.applyForce(entity, force, deltaTime);
+    const force = new Float64Array(3);
+    for (let i = 0; i < entities.length; i++) {
+      octree.calculateForceOnIndex(i, G, epsilon, force);
+      this.applyForce(entities[i], new Vector3D(force[0], force[1], force[2]), deltaTime);
     }
   }
 

@@ -88,7 +88,7 @@ Erweitert `LODPhysicsEngine` mit Barnes-Hut:
 ```typescript
 class BarnesHutPhysicsEngine extends LODPhysicsEngine {
   - useBarnesHut: boolean
-  - barnesHutThreshold: number (default: 250, gemessen: darunter ist die exakte Summe schneller)
+  - barnesHutThreshold: number (default: 1500, gemessen: darunter ist die exakte Summe schneller)
   - theta: number (default: 0.5)
   - boundaryPadding: number (default: 100)
 }

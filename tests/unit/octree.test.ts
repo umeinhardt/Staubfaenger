@@ -125,9 +125,66 @@ describe('BarnesHutPhysicsEngine threshold', () => {
   it('uses the exact sum below the threshold and the tree from it on', async () => {
     const { BarnesHutPhysicsEngine } = await import('../../src/core/BarnesHutPhysicsEngine');
     const engine = new BarnesHutPhysicsEngine(new NewtonianGravity(G, EPS), 0);
-    expect(engine.getBarnesHutThreshold()).toBe(250);
+    expect(engine.getBarnesHutThreshold()).toBe(1500);
     const stats = (n: number) => engine.getBarnesHutStats(pseudoRandomParticles(n)).usingBarnesHut;
-    expect(stats(249)).toBe(false);
-    expect(stats(250)).toBe(true);
+    expect(stats(1499)).toBe(false);
+    expect(stats(1500)).toBe(true);
   });
 });
+
+describe('array based octree equals the reference implementation', () => {
+  async function compare(particles: Particle[], maxDepth: number, theta: number) {
+    const { Octree: Reference } = await import('../helpers/reference-octree');
+    const fast = new Octree(bounds, maxDepth, theta);
+    const reference = new Reference(bounds, maxDepth, theta);
+    for (const p of particles) {
+      fast.insert(p);
+      reference.insert(p);
+    }
+    for (const p of particles) {
+      const a = fast.calculateForce(p, G, EPS);
+      const b = reference.calculateForce(p, G, EPS);
+      const scale = Math.max(b.magnitude(), 1e-9);
+      expect(a.subtract(b).magnitude() / scale).toBeLessThan(1e-9);
+    }
+  }
+
+  it.each([0.2, 0.5, 1.0, 2.0])('spread bodies, theta %f', async theta => {
+    await compare(pseudoRandomParticles(300), 20, theta);
+  });
+
+  it('clumped bodies (deep trees)', async () => {
+    const ps = pseudoRandomParticles(200).map(
+      p => new Particle(new Vector3D(p.position.x * 0.01, p.position.y * 0.01, p.position.z * 0.01), Vector3D.zero(), p.mass)
+    );
+    await compare(ps, 20, 0.5);
+  });
+
+  it('coincident bodies and a shallow maximum depth (several bodies per leaf)', async () => {
+    const ps = [
+      ...pseudoRandomParticles(40),
+      new Particle(new Vector3D(5, 5, 5), Vector3D.zero(), 2),
+      new Particle(new Vector3D(5, 5, 5), Vector3D.zero(), 3),
+      new Particle(new Vector3D(5, 5, 5), Vector3D.zero(), 4)
+    ];
+    await compare(ps, 20, 0.5);
+    await compare(ps, 2, 0.5);
+    await compare(ps, 1, 0.5);
+  });
+
+  it('a single body feels no force from itself', () => {
+    const p = particle(1, 3);
+    const tree = new Octree(bounds, 20, 0.5);
+    tree.insert(p);
+    expect(tree.calculateForce(p, G, EPS).magnitude()).toBe(0);
+  });
+
+  it('an empty tree gives no force', () => {
+    const tree = new Octree(bounds, 20, 0.5);
+    expect(tree.calculateForce(particle(1, 3), G, EPS).magnitude()).toBe(0);
+  });
+});
+
+function particle(x: number, mass: number): Particle {
+  return new Particle(new Vector3D(x, 0, 0), Vector3D.zero(), mass);
+}
