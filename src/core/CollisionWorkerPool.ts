@@ -304,9 +304,7 @@ export class CollisionWorkerPool {
     if (entity instanceof Particle) {
       return entity.position;
     } else {
-      // Conglomerate uses Vector2D, convert to Vector3D
-      const pos2d = entity.centerOfMass as any;
-      return new Vector3D(pos2d.x, pos2d.y, 0);
+      return entity.centerOfMass;
     }
   }
 

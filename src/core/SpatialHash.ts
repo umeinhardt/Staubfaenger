@@ -130,10 +130,7 @@ export class SpatialHash {
     if (entity instanceof Particle) {
       return entity.position;
     } else {
-      // Conglomerate is still using Vector2D (will be updated in task 6)
-      // Temporarily convert to Vector3D with z=0
-      const pos2d = entity.centerOfMass as any;
-      return new Vector3D(pos2d.x, pos2d.y, 0);
+      return entity.centerOfMass;
     }
   }
 
