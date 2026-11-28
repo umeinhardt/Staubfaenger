@@ -27,6 +27,7 @@ const option = (name, fallback) => {
 };
 const outPath = option('--out', null);
 const vsync = args.includes('--vsync');
+const onlyProfile = args.includes('--only-profile');
 const seconds = Number(option('--seconds', 6));
 
 const stats = a => {
@@ -95,6 +96,7 @@ try {
   const results = [];
   for (const scene of scenes) {
     for (const instanced of scene.free + scene.blobs === 0 ? [false] : [false, true]) {
+      if (onlyProfile) break;
       const built = await page.evaluate(buildScene, { ...scene, instanced });
       await page.waitForTimeout(2000); // warm up
       const m = await page.evaluate(measure, seconds * 1000);
@@ -115,25 +117,31 @@ try {
     }
   }
 
-  // CPU profile of the late state, one mesh per particle (the app's default)
-  await page.evaluate(buildScene, { free: 100, blobs: 60, size: 50, instanced: false });
-  await page.waitForTimeout(2000);
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Profiler.enable');
-  await cdp.send('Profiler.setSamplingInterval', { interval: 250 });
-  await cdp.send('Profiler.start');
-  await page.waitForTimeout(seconds * 1000);
-  const { profile } = await cdp.send('Profiler.stop');
-  const summary = summariseProfile(profile);
-  console.log(`\nCPU profile, late state, one mesh per particle (${(summary.totalMs / 1000).toFixed(1)} s of samples)`);
-  console.log('\nBy file:');
-  for (const f of summary.files) console.log(`  ${f.percent.toFixed(1).padStart(5)} %  ${f.ms.toFixed(0).padStart(6)} ms  ${f.name}`);
-  console.log('\nBy function (self time):');
-  for (const f of summary.functions) console.log(`  ${f.percent.toFixed(1).padStart(5)} %  ${f.ms.toFixed(0).padStart(6)} ms  ${f.name}`);
+  // CPU profiles (instanced rendering, the default): where does a frame go?
+  const profiles = [];
+  for (const blobs of [20, 60]) {
+    await page.evaluate(buildScene, { free: 100, blobs, size: 50, instanced: true });
+    await page.waitForTimeout(2000);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Profiler.enable');
+    await cdp.send('Profiler.setSamplingInterval', { interval: 250 });
+    await cdp.send('Profiler.start');
+    await page.waitForTimeout(seconds * 1000);
+    const { profile } = await cdp.send('Profiler.stop');
+    const summary = summariseProfile(profile);
+    profiles.push({ blobs, ...summary });
+    console.log(`\nCPU profile, 100 free + ${blobs} conglomerates x 50, instanced (${(summary.totalMs / 1000).toFixed(1)} s of samples)`);
+    console.log('By file:');
+    for (const f of summary.files.slice(0, 8)) console.log(`  ${f.percent.toFixed(1).padStart(5)} %  ${f.ms.toFixed(0).padStart(6)} ms  ${f.name}`);
+    console.log('By function (self time):');
+    for (const f of summary.functions.slice(0, 12)) console.log(`  ${f.percent.toFixed(1).padStart(5)} %  ${f.ms.toFixed(0).padStart(6)} ms  ${f.name}`);
+    await cdp.detach();
+  }
+  const summary = profiles;
 
   if (outPath) {
     mkdirSync(dirname(outPath), { recursive: true });
-    writeFileSync(outPath, JSON.stringify({ info, seconds, results, profile: summary }, null, 2));
+    writeFileSync(outPath, JSON.stringify({ info, seconds, results, profiles: summary }, null, 2));
     console.log(`\nwritten ${outPath}`);
   }
 } finally {

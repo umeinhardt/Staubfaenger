@@ -89,6 +89,8 @@ export class Renderer {
   private maxRank = 1;
   private rankKeys: Float64Array = new Float64Array(0);
   private rankOrder: number[] = [];
+  // Fingerprint of the keys the cached ranks were computed from (see computeRanks)
+  private rankFingerprint: { mode: string; n: number; sum: number; weighted: number } | null = null;
   // id -> rank, only filled for the one-mesh-per-particle path (getColor looks ids up)
   private rankById: Map<string, number> = new Map();
   private particleScratch: Particle[] = [];
@@ -355,13 +357,35 @@ export class Renderer {
     const keys = this.rankKeys;
     const ranks = this.rankSlots;
     const mode = this.config.colorMode;
+    let sum = 0;
+    let weighted = 0;
     for (let i = 0; i < n; i++) {
       const p = particles[i];
-      keys[i] =
+      const key =
         mode === 'mass' ? p.mass :
         mode === 'velocity' ? p.velocity.magnitude() :
         mode === 'energy' ? p.kineticEnergy() :
         mode === 'age' ? p.age : 0;
+      keys[i] = key;
+      sum += key;
+      weighted += key * (i + 1);
+    }
+    // Sorting is the expensive part and the ranks only change when the keys change: masses
+    // never do, and members of a conglomerate keep their values. The sum and the index-weighted
+    // sum identify the key sequence (same keys in the same order), so the ranks of the previous
+    // frame are reused when both are unchanged.
+    const previous = this.rankFingerprint;
+    const unchanged =
+      previous !== null && previous.mode === mode && previous.n === n &&
+      previous.sum === sum && previous.weighted === weighted;
+    this.rankFingerprint = { mode, n, sum, weighted };
+    if (unchanged) {
+      this.rankCount = n;
+      this.maxRank = Math.max(n - 1, 1);
+      if (fillMap) {
+        for (let i = 0; i < n; i++) this.rankById.set(particles[i].id, ranks[i]);
+      }
+      return;
     }
     if (mode === 'mass' || mode === 'velocity' || mode === 'energy' || mode === 'age') {
       const order = this.rankOrder;
@@ -572,8 +596,13 @@ export class Renderer {
       }
     }
 
-    // Mark for update and set the visible instance count
+    // Upload only the part that is in use. Without a range three.js uploads the whole
+    // buffer (capacity, not count), which stalls the GPU for nothing.
+    mesh.instanceMatrix.clearUpdateRanges();
+    mesh.instanceMatrix.addUpdateRange(0, total * 16);
     mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor!.clearUpdateRanges();
+    mesh.instanceColor!.addUpdateRange(0, total * 3);
     mesh.instanceColor!.needsUpdate = true;
     mesh.count = total;
   }
